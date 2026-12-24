@@ -95,11 +95,11 @@ inline int computeMatchDurationSeconds(const MatchConfig& cfg) {
 
 inline float getStepIntervalSeconds(Difficulty snakeLevel) {
     switch (snakeLevel) {
-        case Difficulty::Easy: return 0.165f;
-        case Difficulty::Medium: return 0.110f;
-        case Difficulty::Hard: return 0.070f;
+        case Difficulty::Easy: return 0.230f;
+        case Difficulty::Medium: return 0.155f;
+        case Difficulty::Hard: return 0.105f;
     }
-    return 0.110f;
+    return 0.155f;
 }
 
 inline int computeFoodPoints(Difficulty snakeLevel, Difficulty mapLevel) {

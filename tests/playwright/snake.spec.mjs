@@ -261,7 +261,14 @@ test.describe('Snake Arena C++ SFML 3 E2E Verification', () => {
       await sleep(200);
       await page.screenshot({ path: path.join(ARTIFACTS_DIR, '11-single-result.png') });
 
-      expect(fs.existsSync(path.join(dataDir, 'scores_1p.json'))).toBeTruthy();
+      const resultState = await getState(page);
+      const scoresFile = path.join(dataDir, 'scores_1p.json');
+      if (resultState.score === 0) {
+        // 0-point runs must NOT be persisted to scores_1p.json
+        expect(fs.existsSync(scoresFile)).toBeFalsy();
+      } else {
+        expect(fs.existsSync(scoresFile)).toBeTruthy();
+      }
     } finally {
       proc.kill();
     }
@@ -351,10 +358,10 @@ test.describe('Snake Arena C++ SFML 3 E2E Verification', () => {
       await sleep(250);
       await pageHost.screenshot({ path: path.join(ARTIFACTS_DIR, '14-gameplay-2p.png') });
 
-      // Guest steers Right (default) across Large 32-wide map (~24 steps * 165ms = ~4.0s alive!),
+      // Guest steers Right (default) across Large 32-wide map (~24 steps * 230ms = ~5.5s alive!),
       // while Host steers Up into top wall so Host crashes FIRST!
       await pageHost.keyboard.press('ArrowUp');
-      for (let i = 0; i < 40; i++) {
+      for (let i = 0; i < 60; i++) {
         const hst = await getState(pageHost);
         if (hst.outcome !== 0) break;
         await sleep(100);
@@ -370,7 +377,12 @@ test.describe('Snake Arena C++ SFML 3 E2E Verification', () => {
       await pageHost.screenshot({ path: path.join(ARTIFACTS_DIR, '16-p2p-spectating-opponent.png') });
 
       // Wait until Guest hits the right wall -> match end overlay & online_history.json
-      await sleep(2600);
+      for (let i = 0; i < 50; i++) {
+        const gst = await getState(pageGuest);
+        if (gst.outcome !== 0) break;
+        await sleep(150);
+      }
+      await sleep(300);
       await pageHost.screenshot({ path: path.join(ARTIFACTS_DIR, '17-p2p-match-end.png') });
 
       // Click "Quay về" (x=560, y=420)

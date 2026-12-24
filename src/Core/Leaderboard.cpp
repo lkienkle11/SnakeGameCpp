@@ -53,6 +53,21 @@ RankedResult1P Leaderboard::recordAndRank1P(const std::string& path,
                                             int score,
                                             bool won) {
     auto all = load1P(path);
+    std::stable_sort(all.begin(), all.end(), [](const ScoreEntry1P& a, const ScoreEntry1P& b) {
+        return a.score > b.score;
+    });
+
+    // Do not persist 0-point runs in 1P mode
+    if (score <= 0) {
+        RankedResult1P res;
+        res.playerRank = 0; // unranked
+        res.playerScore = score;
+        res.inTop5 = false;
+        size_t topCount = std::min<size_t>(5, all.size());
+        res.top5.assign(all.begin(), all.begin() + topCount);
+        return res;
+    }
+
     ScoreEntry1P current{playerName, score, currentIsoTimestamp(), won};
     all.push_back(current);
 

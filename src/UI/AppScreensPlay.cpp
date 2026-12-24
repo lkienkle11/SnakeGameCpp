@@ -347,7 +347,8 @@ void App::renderSingleResult(sf::RenderTarget& target, float dt) {
         ry += 24.0f;
         sf::FloatRect row{{x, ry}, {w, 40.0f}};
         drawRoundedRect(target, row, 10.0f, sf::Color(16, 185, 129, 52), theme::Emerald, 1.6f);
-        std::string leftTxt = std::to_string(last1PRank_.playerRank) + "   " + settings_.ingameName;
+        std::string rankPrefix = (last1PRank_.playerRank > 0) ? std::to_string(last1PRank_.playerRank) : "-";
+        std::string leftTxt = rankPrefix + "   " + settings_.ingameName;
         text_.draw(target, text_.ellipsize(leftTxt, 15, w - 120.0f, true),
                    {row.position.x + 16.0f, ry + 10.0f}, 15, theme::EmeraldBright, true);
         text_.draw(target, std::to_string(last1PRank_.playerScore),

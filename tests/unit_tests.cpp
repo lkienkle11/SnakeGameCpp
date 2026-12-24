@@ -142,7 +142,7 @@ TEST_CASE("SnakeEngine handles movement, food eating, wall crash, timeout, and m
     cfg.timeMode = TimeMode::Untimed;
     eng.init(cfg);
     for (int i = 0; i < 60 && !eng.isFinished(); ++i) {
-        eng.update(0.12f);
+        eng.update(0.16f);
     }
     CHECK(eng.outcome() == GameOutcome::Crashed);
 
@@ -177,6 +177,15 @@ TEST_CASE("Leaderboard 1P ranks top 5 and out-of-top-5 correctly") {
     CHECK_FALSE(rLow.inTop5);
     CHECK(rLow.playerRank == 9);
     CHECK(rLow.top5.size() == 5);
+
+    // Zero score MUST NOT be saved in 1P mode
+    size_t countBeforeZero = Leaderboard::load1P(path).size();
+    auto rZero = Leaderboard::recordAndRank1P(path, "ZeroPlayer", 0, false);
+    CHECK_FALSE(rZero.inTop5);
+    CHECK(rZero.playerRank == 0);
+    CHECK(rZero.playerScore == 0);
+    CHECK(rZero.top5.size() == 5);
+    CHECK(Leaderboard::load1P(path).size() == countBeforeZero);
 
     std::filesystem::remove(path);
 }
