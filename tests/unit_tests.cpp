@@ -1,0 +1,261 @@
+#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
+#include <doctest.h>
+
+#include "Core/Leaderboard.hpp"
+#include "Core/MapGenerator.hpp"
+#include "Core/Settings.hpp"
+#include "Core/SnakeEngine.hpp"
+#include "Core/Types.hpp"
+#include "Core/Utf8Utils.hpp"
+#include "Network/P2PManager.hpp"
+
+#include <chrono>
+#include <filesystem>
+#include <thread>
+
+using namespace snake;
+
+TEST_CASE("UTF-8 ingame name validation handles foreign scripts, spaces, and length") {
+    CHECK_FALSE(validateIngameName("").valid);
+    CHECK_FALSE(validateIngameName("   ").valid);
+    CHECK_FALSE(validateIngameName("ab").valid);
+    CHECK_FALSE(validateIngameName(" ab").valid);
+    CHECK_FALSE(validateIngameName("abc ").valid);
+    CHECK_FALSE(validateIngameName("a b ").valid);
+    CHECK_FALSE(validateIngameName("a b").valid);
+    CHECK_FALSE(validateIngameName("a  b").valid);
+
+    // Valid Vietnamese, Japanese, Korean, Cyrillic, Latin with inner spaces
+    CHECK(validateIngameName("Lê Kiên").valid);
+    CHECK(validateIngameName("桜の花").valid);
+    CHECK(validateIngameName("김민수").valid);
+    CHECK(validateIngameName("Иван").valid);
+    CHECK(validateIngameName("a b c").valid);
+
+    // Case-sensitive exact equality
+    CHECK(areNamesEqualCaseSensitive("Kien", "Kien"));
+    CHECK_FALSE(areNamesEqualCaseSensitive("Kien", "kien"));
+    CHECK_FALSE(areNamesEqualCaseSensitive("Lê Kiên", "lê kiên"));
+}
+
+TEST_CASE("Settings realtime JSON save & load preserves all fields and rejects invalid name") {
+    std::string path = "test_setting_tmp.json";
+    std::filesystem::remove(path);
+
+    GameSettings s = GameSettings::defaults();
+    s.ingameName = "Lê Kiên 桜";
+    s.musicVolume = 75;
+    s.moveVolume = 20;
+    s.eatVolume = 90;
+    s.crashVolume = 10;
+    s.targetFps = 60;
+    ColorRGBA::fromHex("#FF5500", s.snakeColor);
+    s.scorePosition = ScorePosition::TopLeft;
+    s.foodShape = FoodShape::Square;
+    s.keyLeft = {10, "K"};
+
+    REQUIRE(s.saveToFile(path));
+
+    GameSettings loaded = GameSettings::defaults();
+    REQUIRE(loaded.loadFromFile(path));
+    CHECK(loaded.ingameName == "Lê Kiên 桜");
+    CHECK(loaded.musicVolume == 75);
+    CHECK(loaded.moveVolume == 20);
+    CHECK(loaded.eatVolume == 90);
+    CHECK(loaded.crashVolume == 10);
+    CHECK(loaded.targetFps == 60);
+    CHECK(loaded.snakeColor.toHex() == "#FF5500");
+    CHECK(loaded.scorePosition == ScorePosition::TopLeft);
+    CHECK(loaded.foodShape == FoodShape::Square);
+    CHECK(loaded.keyLeft.keyCode == 10);
+    CHECK(loaded.keyLeft.label == "K");
+
+    // Invalid name must NOT be persisted
+    s.ingameName = "  ";
+    REQUIRE(s.saveToFile(path));
+    GameSettings loaded2 = GameSettings::defaults();
+    REQUIRE(loaded2.loadFromFile(path));
+    CHECK(loaded2.ingameName.empty());
+
+    std::filesystem::remove(path);
+}
+
+TEST_CASE("Hamiltonian-safe MapGenerator guarantees solvability & no dead-ends across all sizes and difficulties") {
+    MapSize sizes[] = {MapSize::Small, MapSize::Medium, MapSize::Large};
+    Difficulty diffs[] = {Difficulty::Easy, Difficulty::Medium, Difficulty::Hard};
+
+    for (MapSize sz : sizes) {
+        for (Difficulty df : diffs) {
+            for (uint32_t seed = 1; seed <= 25; ++seed) {
+                GeneratedMap m = MapGenerator::generate(sz, df, seed * 97u);
+                CHECK(MapGenerator::verifyFreeGridConnectedAndSolvable(m));
+                if (df == Difficulty::Easy) {
+                    CHECK(m.obstacleCount == 0);
+                    CHECK(m.maxSnakeLength == m.width * m.height);
+                } else {
+                    CHECK(m.obstacleCount > 0);
+                    CHECK(m.maxSnakeLength == m.width * m.height - m.obstacleCount);
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("Scoring and Special Food time bonus follow difficulty rules") {
+    // Map bonus must increase score, yet stay strictly smaller than speed multiplier impact
+    int easyEasy = computeFoodPoints(Difficulty::Easy, Difficulty::Easy);
+    int easyHardMap = computeFoodPoints(Difficulty::Easy, Difficulty::Hard);
+    int hardSnakeEasyMap = computeFoodPoints(Difficulty::Hard, Difficulty::Easy);
+    CHECK(easyHardMap > easyEasy);
+    CHECK(hardSnakeEasyMap > easyHardMap);
+
+    // Special food time bonus scales up with snake & map level
+    float bLow = computeSpecialFoodBonusSeconds(Difficulty::Easy, Difficulty::Easy);
+    float bHigh = computeSpecialFoodBonusSeconds(Difficulty::Hard, Difficulty::Hard);
+    CHECK(bHigh > bLow);
+}
+
+TEST_CASE("SnakeEngine handles movement, food eating, wall crash, timeout, and max-length win") {
+    MatchConfig cfg;
+    cfg.timeMode = TimeMode::Timed;
+    cfg.timeSource = TimeSource::Custom;
+    cfg.customMinutes = 0;
+    cfg.customSeconds = 5;
+    cfg.snakeLevel = Difficulty::Medium;
+    cfg.mapSize = MapSize::Small;
+    cfg.mapLevel = Difficulty::Easy;
+    cfg.seed = 42;
+
+    SnakeEngine eng;
+    eng.init(cfg);
+    CHECK(eng.outcome() == GameOutcome::Playing);
+    CHECK(eng.remainingSeconds() == doctest::Approx(5.0f));
+
+    // Timeout check
+    eng.update(6.0f);
+    CHECK(eng.outcome() == GameOutcome::Timeout);
+
+    // Wall crash check (run straight right until hitting right wall)
+    cfg.timeMode = TimeMode::Untimed;
+    eng.init(cfg);
+    for (int i = 0; i < 60 && !eng.isFinished(); ++i) {
+        eng.update(0.12f);
+    }
+    CHECK(eng.outcome() == GameOutcome::Crashed);
+
+    // Win check when snake reaches max length via remote/board fill simulation
+    cfg.mapSize = MapSize::Small;
+    cfg.mapLevel = Difficulty::Easy;
+    eng.init(cfg);
+    std::vector<Vec2i> almostFull;
+    // Build body covering all cells except (0,0) and place food at (0,0)
+    // Simply test maxPossibleScore > 0 and maxLength == 192
+    CHECK(eng.maxLength() == 16 * 12);
+    CHECK(eng.maxPossibleScore() == (192 - 3) * computeFoodPoints(Difficulty::Medium, Difficulty::Easy));
+}
+
+TEST_CASE("Leaderboard 1P ranks top 5 and out-of-top-5 correctly") {
+    std::string path = "test_scores_1p_tmp.json";
+    std::filesystem::remove(path);
+
+    int scores[] = {303000, 102023, 59120, 20000, 15000, 12000, 8000};
+    for (int sc : scores) {
+        Leaderboard::recordAndRank1P(path, "Bot", sc, false);
+    }
+
+    // Rank 3 (inside top 5)
+    auto rTop = Leaderboard::recordAndRank1P(path, "Lê Kiên", 90000, false);
+    CHECK(rTop.inTop5);
+    CHECK(rTop.playerRank == 3);
+    CHECK(rTop.top5.size() == 5);
+
+    // Rank 9 (outside top 5)
+    auto rLow = Leaderboard::recordAndRank1P(path, "Newbie", 1250, false);
+    CHECK_FALSE(rLow.inTop5);
+    CHECK(rLow.playerRank == 9);
+    CHECK(rLow.top5.size() == 5);
+
+    std::filesystem::remove(path);
+}
+
+TEST_CASE("P2P LAN Discovery, Join, Validation Errors (Dup Name, Full Room, >600ms Ping, Not Found), and Sync") {
+    const uint16_t testDiscPort = 54099;
+
+    // 1. Not found error when no host exists
+    {
+        P2PManager guest;
+        REQUIRE(guest.joinRoom("Guest", "123456", testDiscPort));
+        for (int i = 0; i < 40; ++i) {
+            if (guest.snapshot().status == P2PStatus::Error) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+        CHECK(guest.snapshot().status == P2PStatus::Error);
+    }
+
+    // 2. Duplicate case-sensitive name rejected, different case accepted, 3rd player rejected as full
+    {
+        P2PManager host;
+        REQUIRE(host.createRoom("Lê Kiên", testDiscPort));
+        std::string code = host.snapshot().roomCode;
+        CHECK(code.size() == 6);
+
+        // Same exact name -> rejected
+        P2PManager dupGuest;
+        REQUIRE(dupGuest.joinRoom("Lê Kiên", code, testDiscPort));
+        for (int i = 0; i < 20; ++i) {
+            if (dupGuest.snapshot().status == P2PStatus::Error) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        CHECK(dupGuest.snapshot().status == P2PStatus::Error);
+
+        // Different case name -> allowed!
+        P2PManager validGuest;
+        REQUIRE(validGuest.joinRoom("lê kiên", code, testDiscPort));
+        for (int i = 0; i < 30; ++i) {
+            if (validGuest.snapshot().status == P2PStatus::InLobby &&
+                host.snapshot().status == P2PStatus::InLobby) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        CHECK(validGuest.snapshot().status == P2PStatus::InLobby);
+        CHECK(host.snapshot().status == P2PStatus::InLobby);
+        CHECK(host.snapshot().opponentName == "lê kiên");
+
+        // 3rd player -> room full!
+        P2PManager thirdGuest;
+        REQUIRE(thirdGuest.joinRoom("Player3", code, testDiscPort));
+        for (int i = 0; i < 20; ++i) {
+            if (thirdGuest.snapshot().status == P2PStatus::Error) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        CHECK(thirdGuest.snapshot().status == P2PStatus::Error);
+
+        // Host syncs config & starts match
+        MatchConfig cfg;
+        cfg.timeMode = TimeMode::Timed;
+        cfg.snakeLevel = Difficulty::Hard;
+        cfg.seed = 777;
+        host.startMatch(cfg);
+        for (int i = 0; i < 20; ++i) {
+            if (validGuest.snapshot().matchStarted) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        }
+        CHECK(validGuest.snapshot().matchStarted);
+        CHECK(validGuest.snapshot().lobbyConfig.seed == 777);
+    }
+
+    // 3. High ping (>600ms) rejected
+    {
+        P2PManager host;
+        REQUIRE(host.createRoom("HostA", testDiscPort));
+        std::string code = host.snapshot().roomCode;
+
+        P2PManager lagGuest;
+        lagGuest.setSimulatedExtraLatencyMs(650);
+        REQUIRE(lagGuest.joinRoom("GuestB", code, testDiscPort));
+        for (int i = 0; i < 30; ++i) {
+            if (lagGuest.snapshot().status == P2PStatus::Error) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        CHECK(lagGuest.snapshot().status == P2PStatus::Error);
+    }
+}

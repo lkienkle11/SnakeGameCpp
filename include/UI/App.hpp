@@ -1,0 +1,200 @@
+#pragma once
+
+#include "Audio/SoundManager.hpp"
+#include "Bridge/TestBridge.hpp"
+#include "Core/Leaderboard.hpp"
+#include "Core/Settings.hpp"
+#include "Core/SnakeEngine.hpp"
+#include "Network/P2PManager.hpp"
+#include "UI/TextRenderer.hpp"
+#include "UI/Widgets.hpp"
+
+#include <SFML/Graphics/RenderTexture.hpp>
+#include <SFML/Graphics/RenderWindow.hpp>
+#include <SFML/Window/Event.hpp>
+#include <array>
+#include <string>
+#include <vector>
+
+namespace snake::ui {
+
+enum class Screen {
+    MainMenu,
+    Settings,
+    About,
+    EnterName,
+    ModeSelect,
+    SingleTimeMode,
+    SingleTimeSource,
+    SingleFoodMode,
+    SingleSnakeLevel,
+    SingleMapSize,
+    SingleMapLevel,
+    Gameplay1P,
+    SingleResult,
+    MultiMenu,
+    MultiJoinCode,
+    MultiLobby,
+    Gameplay2P
+};
+
+struct Particle {
+    sf::Vector2f pos;
+    sf::Vector2f vel;
+    sf::Color color;
+    float life = 0.0f;
+    float maxLife = 0.4f;
+    float size = 4.0f;
+};
+
+struct FloatingText {
+    sf::Vector2f pos;
+    std::string text;
+    sf::Color color;
+    float life = 0.0f;
+    float maxLife = 0.9f;
+};
+
+struct AppOptions {
+    int testBridgePort = 0;
+    bool headless = false;
+    std::string dataDir = ".";
+    std::string assetsDir = "assets";
+    uint16_t discoveryPort = 0; // optional override for testing
+};
+
+class App {
+public:
+    explicit App(const AppOptions& opts = {});
+    int run();
+
+private:
+    void switchScreen(Screen next);
+    bool shouldShowLogo(Screen s) const;
+
+    void processWindowEvents(sf::RenderWindow& window);
+    void processBridgeInputs();
+    void handleKeyPressed(int sfmlKeyCode);
+    void handleTextEntered(const std::string& utf8Char);
+    void handleBackspace();
+
+    void update(float dt);
+    void render(sf::RenderTarget& target, float dt);
+
+    // Menu & setup screens (AppScreensMenu.cpp)
+    void renderMainMenu(sf::RenderTarget& target, float dt);
+    void renderAbout(sf::RenderTarget& target, float dt);
+    void renderSettings(sf::RenderTarget& target, float dt);
+    void renderEnterName(sf::RenderTarget& target, float dt);
+    void renderModeSelect(sf::RenderTarget& target, float dt);
+    void renderSingleSetup(sf::RenderTarget& target, float dt);
+    void renderMultiMenu(sf::RenderTarget& target, float dt);
+    void renderMultiJoinCode(sf::RenderTarget& target, float dt);
+    void renderMultiLobby(sf::RenderTarget& target, float dt);
+
+    // Gameplay & results (AppScreensPlay.cpp)
+    void startSinglePlayerMatch();
+    void startMultiplayerMatch(const MatchConfig& cfg);
+    void renderGameplay1P(sf::RenderTarget& target, float dt);
+    void renderSingleResult(sf::RenderTarget& target, float dt);
+    void renderGameplay2P(sf::RenderTarget& target, float dt);
+    void drawBoard(sf::RenderTarget& target,
+                   const SnakeEngine& eng,
+                   sf::FloatRect area,
+                   bool isSpectating,
+                   float dt);
+    void drawGameplayHud(sf::RenderTarget& target,
+                         sf::FloatRect boardArea,
+                         int myScore,
+                         bool showOpp,
+                         int oppScore,
+                         bool myStopped,
+                         bool oppStopped,
+                         bool timed,
+                         float remSec,
+                         bool showPing,
+                         int pingMs);
+    void spawnEatParticles(sf::FloatRect boardArea, const SnakeEngine& eng, Vec2i cell, const std::string& popLabel);
+
+    void saveSettingsNow();
+    void applyAudioAndFps(sf::RenderWindow& window);
+    std::string buildBridgeStateJson() const;
+
+    AppOptions opts_;
+    GameSettings settings_;
+    SoundManager sound_;
+    TextRenderer text_;
+    P2PManager p2p_;
+    TestBridge bridge_;
+
+    Screen screen_ = Screen::MainMenu;
+    float screenFade_ = 1.0f;
+    float animTime_ = 0.0f;
+    int appliedFps_ = 30;
+
+    // Input state per frame
+    sf::Vector2f mousePos_{0.0f, 0.0f};
+    bool mouseDown_ = false;
+    bool mousePressedEdge_ = false;
+    bool shouldQuit_ = false;
+
+    // Shared UI widget states
+    std::array<ButtonState, 24> btnStates_{};
+    int btnCounter_ = 0;
+    ButtonState& nextBtn() { return btnStates_[(btnCounter_++) % btnStates_.size()]; }
+
+    // Settings screen state
+    int settingsTab_ = 0; // 0: Profile&Audio, 1: Visuals, 2: Colors, 3: Controls
+    TextInputState nameInput_;
+    std::string nameError_;
+    bool sliderDrag_[4] = {false, false, false, false};
+    DropdownState fpsDrop_;
+    DropdownState scorePosDrop_;
+    DropdownState foodShapeDrop_;
+    DropdownState colorDrops_[5];
+    TextInputState colorHexInputs_[5];
+    int activeKeybindTarget_ = -1; // -1 none, 0=left,1=right,2=up,3=down
+    int capturedKeyCode_ = -1;
+    std::string capturedKeyLabel_;
+
+    // Enter name & 1P setup state
+    TextInputState firstTimeNameInput_;
+    std::string firstTimeNameError_;
+    MatchConfig pending1PConfig_{};
+    TextInputState customMinInput_;
+    TextInputState customSecInput_;
+    std::string customTimeError_;
+
+    // 1P gameplay & result
+    SnakeEngine engine1P_;
+    RankedResult1P last1PRank_;
+    bool result1PRecorded_ = false;
+
+    // 2P state
+    TextInputState joinCodeInput_;
+    std::string multiError_;
+    bool showLobbySettingsModal_ = false;
+    bool showExitConfirmModal_ = false;
+    TextInputState lobbyMinInput_;
+    TextInputState lobbySecInput_;
+    MatchConfig lobbyDraftConfig_{};
+    SnakeEngine engine2P_;
+    SnakeEngine remoteView2P_;
+    bool spectating2P_ = false;
+    bool match2PHistorySaved_ = false;
+    std::string p2pWinnerBanner_;
+    std::string p2pLoserSummary_;
+
+    // Visual juice
+    std::vector<Particle> particles_;
+    std::vector<FloatingText> floatTexts_;
+    float shakeTimer_ = 0.0f;
+    float toastTimer_ = 0.0f;
+    std::string toastText_;
+
+    // Offscreen render target for test bridge
+    sf::RenderTexture bridgeTarget_;
+    float bridgePublishAccum_ = 0.0f;
+};
+
+} // namespace snake::ui

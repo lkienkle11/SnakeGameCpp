@@ -9,6 +9,7 @@ build/
 node_modules/
 .npm-cache/
 .playwright-cache/
+tests/playwright/artifacts/
 test-results/
 playwright-report/
 

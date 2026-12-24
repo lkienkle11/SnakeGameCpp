@@ -1,0 +1,345 @@
+import { test, expect } from '@playwright/test';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const ROOT = path.resolve(import.meta.dirname, '..', '..');
+const EXE = path.join(ROOT, 'build', 'SnakeGame.exe');
+const ASSETS = path.join(ROOT, 'assets');
+const ARTIFACTS_DIR = path.join(ROOT, 'tests', 'playwright', 'artifacts');
+
+function sleep(ms) {
+  return new Promise(r => setTimeout(r, ms));
+}
+
+async function waitForBridge(port) {
+  for (let i = 0; i < 60; i++) {
+    try {
+      const resp = await fetch(`http://127.0.0.1:${port}/state`);
+      if (resp.ok) return;
+    } catch {}
+    await sleep(100);
+  }
+  throw new Error(`Bridge on port ${port} did not become ready`);
+}
+
+function launchGameInstance(port, dataDir, discPort = 54088) {
+  fs.mkdirSync(dataDir, { recursive: true });
+  const proc = spawn(
+    EXE,
+    [
+      '--test-bridge', String(port),
+      '--headless',
+      '--data-dir', dataDir,
+      '--assets-dir', ASSETS,
+      '--discovery-port', String(discPort)
+    ],
+    { cwd: ROOT, stdio: 'ignore' }
+  );
+  return proc;
+}
+
+async function getState(page) {
+  return await page.evaluate(async () => {
+    const r = await fetch('/state');
+    return await r.json();
+  });
+}
+
+async function waitForScreen(page, expectedScreen, timeoutMs = 8000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    const st = await getState(page);
+    if (st.screen === expectedScreen) return st;
+    await sleep(80);
+  }
+  const finalSt = await getState(page);
+  throw new Error(`Expected screen ${expectedScreen}, got ${finalSt.screen}`);
+}
+
+async function clickCanvas(page, x, y) {
+  await page.mouse.move(x, y);
+  await sleep(60);
+  await page.mouse.down();
+  await sleep(80);
+  await page.mouse.up();
+  await sleep(160);
+}
+
+test.describe('Snake Arena C++ SFML 3 E2E Verification', () => {
+  test.beforeAll(() => {
+    fs.mkdirSync(ARTIFACTS_DIR, { recursive: true });
+  });
+
+  test('1. Menu, About, Realtime Settings JSON, UTF-8 Name & Keybind Dialog', async ({ page }) => {
+    const dataDir = path.join(ROOT, '.tmp', 'e2e_run1');
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    const port = 18101;
+    const proc = launchGameInstance(port, dataDir);
+
+    try {
+      await waitForBridge(port);
+      await page.goto(`http://127.0.0.1:${port}/`);
+      await waitForScreen(page, 'MainMenu');
+      await sleep(300);
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, '01-main-menu.png') });
+
+      // Click "Thông tin chi tiết" (button 3 at x=560, y=353)
+      await clickCanvas(page, 560, 353);
+      await waitForScreen(page, 'About');
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, '02-about.png') });
+
+      // Click "Quay lại" (x=402, y=445)
+      await clickCanvas(page, 402, 445);
+      await waitForScreen(page, 'MainMenu');
+
+      // Click "Cài đặt" (button 2 at x=560, y=283)
+      await clickCanvas(page, 560, 283);
+      await waitForScreen(page, 'Settings');
+
+      // Focus ingame name input (x=300, y=302) and inject UTF-8 foreign name
+      await clickCanvas(page, 300, 302);
+      await page.evaluate(() => window.sendUtf8Text('Lê Kiên 桜'));
+      await sleep(250);
+
+      const settingPath = path.join(dataDir, 'setting.json');
+      expect(fs.existsSync(settingPath)).toBeTruthy();
+      let saved = JSON.parse(fs.readFileSync(settingPath, 'utf8'));
+      expect(saved.ingameName).toBe('Lê Kiên 桜');
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, '03-settings-profile-audio.png') });
+
+      // Switch to Tab 2 "Hiển thị" (x=458, y=213)
+      await clickCanvas(page, 458, 213);
+      await sleep(150);
+      // Open FPS dropdown (x=750, y=282) and pick 60 FPS (x=750, y=358)
+      await clickCanvas(page, 750, 282);
+      await clickCanvas(page, 750, 358);
+      await sleep(200);
+      saved = JSON.parse(fs.readFileSync(settingPath, 'utf8'));
+      expect(saved.visual.targetFps).toBe(60);
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, '04-settings-visual.png') });
+
+      // Switch to Tab 3 "Màu sắc" (x=660, y=213)
+      await clickCanvas(page, 660, 213);
+      await sleep(150);
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, '05-settings-colors.png') });
+
+      // Switch to Tab 4 "Điều khiển" (x=864, y=213)
+      await clickCanvas(page, 864, 213);
+      await sleep(150);
+      // Click Left key button (x=850, y=280) -> press KeyK -> click Xác nhận (x=658, y=412)
+      await clickCanvas(page, 850, 280);
+      await sleep(120);
+      await page.keyboard.press('KeyK');
+      await sleep(150);
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, '06-keybind-dialog.png') });
+      await clickCanvas(page, 658, 412);
+      await sleep(200);
+      saved = JSON.parse(fs.readFileSync(settingPath, 'utf8'));
+      expect(saved.controls.left.label).toBe('K');
+    } finally {
+      proc.kill();
+    }
+  });
+
+  test('2. Single Player Timed + Special Food + Obstacles + Frame Capture + Leaderboard', async ({ page }) => {
+    const dataDir = path.join(ROOT, '.tmp', 'e2e_run2');
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.mkdirSync(dataDir, { recursive: true });
+
+    // Pre-seed valid setting.json so Bắt đầu skips EnterName cleanly
+    fs.writeFileSync(
+      path.join(dataDir, 'setting.json'),
+      JSON.stringify({ ingameName: 'Lê Kiên', visual: { targetFps: 30 } })
+    );
+
+    const port = 18102;
+    const proc = launchGameInstance(port, dataDir);
+
+    try {
+      await waitForBridge(port);
+      await page.goto(`http://127.0.0.1:${port}/`);
+      await waitForScreen(page, 'MainMenu');
+
+      // Click Bắt đầu (x=560, y=210) -> ModeSelect
+      await clickCanvas(page, 560, 210);
+      await waitForScreen(page, 'ModeSelect');
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, '07-mode-select.png') });
+
+      // Click 1 người chơi (x=560, y=270) -> SingleTimeMode
+      await clickCanvas(page, 560, 270);
+      await waitForScreen(page, 'SingleTimeMode');
+
+      // Click Có thời gian (x=560, y=266) -> SingleTimeSource
+      await clickCanvas(page, 560, 266);
+      await waitForScreen(page, 'SingleTimeSource');
+
+      // Set Custom time 00:04 -> click mm (x=365, y=343)
+      await clickCanvas(page, 365, 343);
+      await page.keyboard.press('Backspace');
+      await page.keyboard.press('Backspace');
+      await page.keyboard.type('00');
+      await clickCanvas(page, 475, 343);
+      await page.keyboard.press('Backspace');
+      await page.keyboard.press('Backspace');
+      await page.keyboard.type('04');
+      // Click Dùng thời gian Custom (x=660, y=343)
+      await clickCanvas(page, 660, 343);
+      await waitForScreen(page, 'SingleFoodMode');
+
+      // Click Mồi đặc biệt (x=560, y=340)
+      await clickCanvas(page, 560, 340);
+      await waitForScreen(page, 'SingleSnakeLevel');
+
+      // Click Trung bình (x=560, y=320)
+      await clickCanvas(page, 560, 320);
+      await waitForScreen(page, 'SingleMapSize');
+
+      // Click Nhỏ 16x12 (x=560, y=255)
+      await clickCanvas(page, 560, 255);
+      await waitForScreen(page, 'SingleMapLevel');
+
+      // Click Trung bình obstacles (x=560, y=320) -> starts Gameplay1P!
+      await clickCanvas(page, 560, 320);
+      await waitForScreen(page, 'Gameplay1P');
+
+      // Drive snake with arrow keys & capture per-frame screenshots!
+      await page.keyboard.press('ArrowUp');
+      await sleep(250);
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, '08-gameplay-1p-frame1.png') });
+      await page.keyboard.press('ArrowLeft');
+      await sleep(250);
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, '09-gameplay-1p-frame2.png') });
+      await page.keyboard.press('ArrowDown');
+      await sleep(250);
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, '10-gameplay-1p-frame3.png') });
+
+      // Wait for crash or 4s timeout -> SingleResult
+      await waitForScreen(page, 'SingleResult', 8000);
+      await sleep(200);
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, '11-single-result.png') });
+
+      expect(fs.existsSync(path.join(dataDir, 'scores_1p.json'))).toBeTruthy();
+    } finally {
+      proc.kill();
+    }
+  });
+
+  test('3. Two-Player P2P LAN Room, Errors, Lobby Sync, Gameplay, Spectate, and History', async ({ browser }) => {
+    const dataDirHost = path.join(ROOT, '.tmp', 'e2e_p2p_host');
+    const dataDirGuest = path.join(ROOT, '.tmp', 'e2e_p2p_guest');
+    fs.rmSync(dataDirHost, { recursive: true, force: true });
+    fs.rmSync(dataDirGuest, { recursive: true, force: true });
+    fs.mkdirSync(dataDirHost, { recursive: true });
+    fs.mkdirSync(dataDirGuest, { recursive: true });
+
+    fs.writeFileSync(path.join(dataDirHost, 'setting.json'), JSON.stringify({ ingameName: 'Lê Kiên' }));
+    fs.writeFileSync(path.join(dataDirGuest, 'setting.json'), JSON.stringify({ ingameName: '桜ちゃん' }));
+
+    const portHost = 18103;
+    const portGuest = 18104;
+    const procHost = launchGameInstance(portHost, dataDirHost, 54091);
+    const procGuest = launchGameInstance(portGuest, dataDirGuest, 54091);
+
+    const ctxHost = await browser.newContext({ viewport: { width: 1120, height: 700 } });
+    const ctxGuest = await browser.newContext({
+      viewport: { width: 1120, height: 700 },
+      recordVideo: { dir: path.join(ARTIFACTS_DIR, 'p2p-guest-video'), size: { width: 1120, height: 700 } }
+    });
+    const pageHost = await ctxHost.newPage();
+    const pageGuest = await ctxGuest.newPage();
+
+    try {
+      await Promise.all([waitForBridge(portHost), waitForBridge(portGuest)]);
+      await Promise.all([
+        pageHost.goto(`http://127.0.0.1:${portHost}/`),
+        pageGuest.goto(`http://127.0.0.1:${portGuest}/`)
+      ]);
+
+      // Host creates room
+      await clickCanvas(pageHost, 560, 210); // Bắt đầu
+      await waitForScreen(pageHost, 'ModeSelect');
+      await clickCanvas(pageHost, 560, 344); // 2 người chơi
+      await waitForScreen(pageHost, 'MultiMenu');
+      await clickCanvas(pageHost, 560, 280); // Tạo phòng
+      const hostLobby = await waitForScreen(pageHost, 'MultiLobby');
+      const roomCode = hostLobby.roomCode;
+      expect(roomCode).toMatch(/^\d{6}$/);
+
+      // Guest navigates to Gia nhập phòng
+      await clickCanvas(pageGuest, 560, 210);
+      await waitForScreen(pageGuest, 'ModeSelect');
+      await clickCanvas(pageGuest, 560, 344);
+      await waitForScreen(pageGuest, 'MultiMenu');
+      await clickCanvas(pageGuest, 560, 355);
+      await waitForScreen(pageGuest, 'MultiJoinCode');
+
+      // Type room code and join
+      await clickCanvas(pageGuest, 420, 276);
+      await pageGuest.keyboard.type(roomCode);
+      await sleep(100);
+      await clickCanvas(pageGuest, 700, 419); // Vào phòng
+      await waitForScreen(pageGuest, 'MultiLobby', 6000);
+
+      // Verify host sees opponent connected
+      await sleep(400);
+      const stHost = await getState(pageHost);
+      expect(stHost.opponentConnected).toBeTruthy();
+      expect(stHost.opponentName).toBe('桜ちゃん');
+      await pageHost.screenshot({ path: path.join(ARTIFACTS_DIR, '12-p2p-lobby-host.png') });
+      await pageGuest.screenshot({ path: path.join(ARTIFACTS_DIR, '13-p2p-lobby-guest.png') });
+
+      // Host opens Lobby Settings modal (x=880, y=94), picks Easy Snake speed (0.165s/step) & Large Map (32x24)
+      await clickCanvas(pageHost, 880, 94);
+      await sleep(150);
+      // Snake Easy button: modal top=80, dx=248, dw=624, Level Snake row dy+252 = 354, 3 opts (132px + 8px gap):
+      // Easy opt 0 starts at x = 248 + 624 - 3*140 + 8 = 460 -> center x=526, y=373
+      await clickCanvas(pageHost, 526, 373);
+      // Map Size Large opt 2: row y=462 -> opt 2 center x=806, y=481
+      await clickCanvas(pageHost, 806, 481);
+      // Save & Sync button: x=777, y=578
+      await clickCanvas(pageHost, 777, 578);
+      await sleep(250);
+
+      // Host clicks Bắt đầu trận đấu (x=560, y=599)
+      await clickCanvas(pageHost, 560, 599);
+      await Promise.all([
+        waitForScreen(pageHost, 'Gameplay2P', 6000),
+        waitForScreen(pageGuest, 'Gameplay2P', 6000)
+      ]);
+      await sleep(250);
+      await pageHost.screenshot({ path: path.join(ARTIFACTS_DIR, '14-gameplay-2p.png') });
+
+      // Guest steers Right (default) across Large 32-wide map (~24 steps * 165ms = ~4.0s alive!),
+      // while Host steers Up into top wall (12 steps * 165ms = ~2.0s) so Host crashes FIRST!
+      await pageHost.keyboard.press('ArrowUp');
+      await sleep(2300);
+      await pageHost.screenshot({ path: path.join(ARTIFACTS_DIR, '15-p2p-crash-spectate-prompt.png') });
+
+      // Click "Quan sát đối phương" (x=560, y=376) on Host while Guest is still alive!
+      await clickCanvas(pageHost, 560, 376);
+      await sleep(250);
+      const specSt = await getState(pageHost);
+      expect(specSt.spectating).toBeTruthy();
+      await pageHost.screenshot({ path: path.join(ARTIFACTS_DIR, '16-p2p-spectating-opponent.png') });
+
+      // Wait until Guest hits the right wall -> match end overlay & online_history.json
+      await sleep(2600);
+      await pageHost.screenshot({ path: path.join(ARTIFACTS_DIR, '17-p2p-match-end.png') });
+
+      // Click "Quay về" (x=560, y=420)
+      await clickCanvas(pageHost, 560, 420);
+      await Promise.all([
+        waitForScreen(pageHost, 'MultiLobby', 6000),
+        waitForScreen(pageGuest, 'MultiLobby', 6000)
+      ]);
+
+      expect(fs.existsSync(path.join(dataDirHost, 'online_history.json'))).toBeTruthy();
+    } finally {
+      await ctxHost.close();
+      await ctxGuest.close();
+      procHost.kill();
+      procGuest.kill();
+    }
+  });
+});
