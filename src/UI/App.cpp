@@ -177,6 +177,18 @@ int App::run() {
         window.create(sf::VideoMode({W, H}), "Snake Arena - SFML 3", sf::Style::Default);
         appliedFps_ = settings_.targetFps;
         window.setFramerateLimit(static_cast<unsigned int>(appliedFps_));
+        auto sz = window.getSize();
+        windowW_ = static_cast<float>(std::max(640u, sz.x));
+        windowH_ = static_cast<float>(std::max(460u, sz.y));
+    }
+
+    // First-time launch: if no valid ingame name is saved in setting.json, prompt immediately!
+    if (!validateIngameName(settings_.ingameName).valid) {
+        enterNameFromStartup_ = true;
+        firstTimeNameInput_.value.clear();
+        firstTimeNameInput_.focused = true;
+        firstTimeNameError_.clear();
+        screen_ = Screen::EnterName;
     }
 
     if (opts_.testBridgePort > 0) {
@@ -323,6 +335,21 @@ void App::handleKeyPressed(int code) {
 
     if (code == static_cast<int>(sf::Keyboard::Key::Backspace)) {
         handleBackspace();
+        return;
+    }
+
+    if (code == static_cast<int>(sf::Keyboard::Key::Enter) && screen_ == Screen::EnterName) {
+        auto vr = validateIngameName(firstTimeNameInput_.value);
+        if (vr.valid) {
+            settings_.ingameName = firstTimeNameInput_.value;
+            nameInput_.value = settings_.ingameName;
+            saveSettingsNow();
+            bool fromStart = enterNameFromStartup_;
+            enterNameFromStartup_ = false;
+            switchScreen(fromStart ? Screen::MainMenu : Screen::ModeSelect);
+        } else {
+            firstTimeNameError_ = vr.errorMessage;
+        }
         return;
     }
 

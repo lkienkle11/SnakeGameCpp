@@ -17,7 +17,12 @@ void LogoRenderer::draw(sf::RenderTarget& target,
     if (a == 0) return;
 
     const float bob = std::sin(animTime * 2.2f) * 2.5f;
-    const sf::Vector2f badgeCenter{centerTop.x - 135.0f, centerTop.y + 34.0f + bob};
+    const float titleW = text.measureWidth("SNAKE ARENA", 32, true);
+    const float subW = text.measureWidth(tr("logo.subtitle"), 12, true);
+    const float textBlockW = std::max(titleW, subW);
+    const float totalLogoW = 56.0f + 16.0f + textBlockW;
+    const float startX = centerTop.x - totalLogoW * 0.5f;
+    const sf::Vector2f badgeCenter{startX + 28.0f, centerTop.y + 34.0f + bob};
 
     // Emblem card
     sf::RectangleShape card({56.0f, 56.0f});

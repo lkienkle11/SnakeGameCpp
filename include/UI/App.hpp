@@ -167,6 +167,7 @@ private:
     // Enter name & 1P setup state
     TextInputState firstTimeNameInput_;
     std::string firstTimeNameError_;
+    bool enterNameFromStartup_ = false;
     MatchConfig pending1PConfig_{};
     TextInputState customMinInput_;
     TextInputState customSecInput_;

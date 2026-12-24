@@ -80,8 +80,15 @@ test.describe('Snake Arena C++ SFML 3 E2E Verification', () => {
     try {
       await waitForBridge(port);
       await page.goto(`http://127.0.0.1:${port}/`);
+      // First-time launch with no setting.json MUST show EnterName immediately!
+      await waitForScreen(page, 'EnterName');
+      await sleep(250);
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, '00-first-launch-enter-name.png') });
+      await page.evaluate(() => window.sendUtf8Text('Player1'));
+      await sleep(100);
+      await clickCanvas(page, 560, 398); // Tiếp tục
       await waitForScreen(page, 'MainMenu');
-      await sleep(300);
+      await sleep(250);
       await page.screenshot({ path: path.join(ARTIFACTS_DIR, '01-main-menu.png') });
 
       // Click "Thông tin chi tiết" (button 3 at x=560, y=353)
@@ -97,8 +104,9 @@ test.describe('Snake Arena C++ SFML 3 E2E Verification', () => {
       await clickCanvas(page, 560, 283);
       await waitForScreen(page, 'Settings');
 
-      // Focus ingame name input (x=300, y=302) and inject UTF-8 foreign name
+      // Focus ingame name input (x=300, y=302), clear initial name, and inject UTF-8 foreign name
       await clickCanvas(page, 300, 302);
+      for (let i = 0; i < 8; i++) await page.keyboard.press('Backspace');
       await page.evaluate(() => window.sendUtf8Text('Lê Kiên 桜'));
       await sleep(250);
 

@@ -49,6 +49,7 @@ void App::renderMainMenu(sf::RenderTarget& target, float dt) {
         if (validateIngameName(settings_.ingameName).valid) {
             switchScreen(Screen::ModeSelect);
         } else {
+            enterNameFromStartup_ = false;
             firstTimeNameInput_.value.clear();
             firstTimeNameInput_.focused = true;
             firstTimeNameError_.clear();
@@ -396,20 +397,26 @@ void App::renderEnterName(sf::RenderTarget& target, float dt) {
         text_.draw(target, firstTimeNameError_, {x, card.position.y + 150.0f}, 13, theme::Rose, false);
     }
 
-    if (drawButton(target, text_, {{x, card.position.y + 210.0f}, {150.0f, 46.0f}}, tr("common.back"),
-                   {ButtonStyle::Variant::Secondary, IconType::Back, false, 15},
-                   nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
-        switchScreen(Screen::MainMenu);
+    if (!enterNameFromStartup_) {
+        if (drawButton(target, text_, {{x, card.position.y + 210.0f}, {150.0f, 46.0f}}, tr("common.back"),
+                       {ButtonStyle::Variant::Secondary, IconType::Back, false, 15},
+                       nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
+            switchScreen(Screen::MainMenu);
+        }
     }
-    if (drawButton(target, text_, {{x + w - 190.0f, card.position.y + 210.0f}, {190.0f, 46.0f}}, tr("common.continue"),
-                   {ButtonStyle::Variant::Primary, IconType::Check, false, 15},
+    float nextBtnW = enterNameFromStartup_ ? w : 190.0f;
+    float nextBtnX = enterNameFromStartup_ ? x : (x + w - 190.0f);
+    if (drawButton(target, text_, {{nextBtnX, card.position.y + 210.0f}, {nextBtnW, 46.0f}}, tr("common.continue"),
+                   {ButtonStyle::Variant::Primary, IconType::Check, enterNameFromStartup_, 15},
                    nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
         auto vr = validateIngameName(firstTimeNameInput_.value);
         if (vr.valid) {
             settings_.ingameName = firstTimeNameInput_.value;
             nameInput_.value = settings_.ingameName;
             saveSettingsNow();
-            switchScreen(Screen::ModeSelect);
+            bool fromStart = enterNameFromStartup_;
+            enterNameFromStartup_ = false;
+            switchScreen(fromStart ? Screen::MainMenu : Screen::ModeSelect);
         } else {
             firstTimeNameError_ = vr.errorMessage;
         }
