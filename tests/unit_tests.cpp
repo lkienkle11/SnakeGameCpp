@@ -9,6 +9,8 @@
 #include "Core/Types.hpp"
 #include "Core/Utf8Utils.hpp"
 #include "Network/P2PManager.hpp"
+#include "UI/Widgets.hpp"
+#include <SFML/Window/Keyboard.hpp>
 
 #include <chrono>
 #include <filesystem>
@@ -305,4 +307,39 @@ TEST_CASE("P2P compact MTU-safe snake encoding roundtrips long snakes cleanly") 
     auto decoded = P2PManager::decodeCompactSteps(longBody.front().x, longBody.front().y, steps);
     CHECK(decoded == longBody);
     CHECK_FALSE(P2PManager::currentPlatformName().empty());
+}
+
+TEST_CASE("TextInputState supports UTF-8 cursor navigation, Shift selection, Ctrl+A, Backspace, Delete, and overwrite") {
+    using K = sf::Keyboard::Key;
+    ui::TextInputState st;
+    st.filter = ui::TextFilterMode::AnyUtf8;
+    st.maxChars = 28;
+    st.setValue("Lê Kiên");
+    CHECK(st.cursorCp == 7);
+    CHECK_FALSE(st.hasSelection());
+
+    // Shift+Left 4 times selects "Kiên"
+    for (int i = 0; i < 4; ++i) {
+        ui::handleTextInputKey(st, static_cast<int>(K::Left), false, true);
+    }
+    CHECK(st.hasSelection());
+    CHECK(st.selectionRange().first == 3);
+    CHECK(st.selectionRange().second == 7);
+
+    // Typing replaces selected "Kiên" with "桜"
+    CHECK(ui::handleTextInputText(st, "桜"));
+    CHECK(st.value == "Lê 桜");
+    CHECK_FALSE(st.hasSelection());
+
+    // Home -> Delete removes 'L'
+    ui::handleTextInputKey(st, static_cast<int>(K::Home), false, false);
+    CHECK(st.cursorCp == 0);
+    CHECK(ui::handleTextInputKey(st, static_cast<int>(K::Delete), false, false));
+    CHECK(st.value == "ê 桜");
+
+    // Ctrl+A -> Backspace clears entire input in one stroke
+    ui::handleTextInputKey(st, static_cast<int>(K::A), true, false);
+    CHECK(st.hasSelection());
+    CHECK(ui::handleTextInputKey(st, static_cast<int>(K::Backspace), false, false));
+    CHECK(st.value.empty());
 }

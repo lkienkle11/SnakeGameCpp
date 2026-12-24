@@ -61,7 +61,7 @@ void App::renderMainMenu(sf::RenderTarget& target, float dt) {
                    {ButtonStyle::Variant::Secondary, IconType::Settings, false, 16},
                    nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
         sound_.playClick();
-        nameInput_.value = settings_.ingameName;
+        nameInput_.setValue(settings_.ingameName);
         nameError_.clear();
         switchScreen(Screen::Settings);
     }
@@ -161,7 +161,7 @@ void App::renderSettings(sf::RenderTarget& target, float dt) {
         text_.draw(target, tr("settings.name_hint"), {x, cy}, 14, theme::TextSecondary, false);
         sf::FloatRect nameRect{{x, cy + 26.0f}, {innerW, 44.0f}};
         drawTextInput(target, text_, nameRect, nameInput_, tr("settings.name_placeholder"),
-                      mousePos_, mousePressedEdge_, dt, !nameError_.empty());
+                      mousePos_, mousePressedEdge_, mouseDown_, dt, !nameError_.empty());
         if (!nameError_.empty()) {
             text_.draw(target, nameError_, {x, cy + 75.0f}, 13, theme::Rose, false);
         } else if (!settings_.ingameName.empty()) {
@@ -278,7 +278,7 @@ void App::renderSettings(sf::RenderTarget& target, float dt) {
                                 sel ? sf::Color::White : theme::BorderSubtle, sel ? 2.2f : 1.0f);
                 if (swRect.contains(mousePos_) && mousePressedEdge_) {
                     *targets[i] = presets[p].color;
-                    colorHexInputs_[i].value = targets[i]->toHex();
+                    colorHexInputs_[i].setValue(targets[i]->toHex());
                     saveSettingsNow();
                 }
             }
@@ -295,7 +295,7 @@ void App::renderSettings(sf::RenderTarget& target, float dt) {
             ColorRGBA tmp;
             bool hexInvalid = !ColorRGBA::fromHex(colorHexInputs_[i].value, tmp);
             drawTextInput(target, text_, hexRect, colorHexInputs_[i], "#RRGGBB",
-                          mousePos_, mousePressedEdge_, dt, hexInvalid);
+                          mousePos_, mousePressedEdge_, mouseDown_, dt, hexInvalid);
         }
 
         for (int i = 4; i >= 0; --i) {
@@ -307,7 +307,7 @@ void App::renderSettings(sf::RenderTarget& target, float dt) {
                                          colorDrops_[i], mousePos_, mousePressedEdge_, &presetSfColors);
             if (pick >= 0) {
                 *targets[i] = presets[pick].color;
-                colorHexInputs_[i].value = targets[i]->toHex();
+                colorHexInputs_[i].setValue(targets[i]->toHex());
                 saveSettingsNow();
             }
         }
@@ -392,7 +392,7 @@ void App::renderEnterName(sf::RenderTarget& target, float dt) {
     text_.draw(target, tr("enter_name.desc"), {x, card.position.y + 60.0f}, 13, theme::TextSecondary, false);
 
     drawTextInput(target, text_, {{x, card.position.y + 96.0f}, {w, 46.0f}}, firstTimeNameInput_,
-                  tr("enter_name.placeholder"), mousePos_, mousePressedEdge_, dt, !firstTimeNameError_.empty());
+                  tr("enter_name.placeholder"), mousePos_, mousePressedEdge_, mouseDown_, dt, !firstTimeNameError_.empty());
     if (!firstTimeNameError_.empty()) {
         text_.draw(target, firstTimeNameError_, {x, card.position.y + 150.0f}, 13, theme::Rose, false);
     }
@@ -412,7 +412,7 @@ void App::renderEnterName(sf::RenderTarget& target, float dt) {
         auto vr = validateIngameName(firstTimeNameInput_.value);
         if (vr.valid) {
             settings_.ingameName = firstTimeNameInput_.value;
-            nameInput_.value = settings_.ingameName;
+            nameInput_.setValue(settings_.ingameName);
             saveSettingsNow();
             bool fromStart = enterNameFromStartup_;
             enterNameFromStartup_ = false;
@@ -496,10 +496,10 @@ void App::renderSingleSetup(sf::RenderTarget& target, float dt) {
         }
         text_.draw(target, tr("setup.timesrc.custom_label"), {x, y + 118.0f}, 14, theme::TextSecondary, false);
         drawTextInput(target, text_, {{x, y + 146.0f}, {90.0f, 42.0f}}, customMinInput_, "mm",
-                      mousePos_, mousePressedEdge_, dt);
+                      mousePos_, mousePressedEdge_, mouseDown_, dt);
         text_.draw(target, ":", {x + 98.0f, y + 153.0f}, 20, theme::TextPrimary, true);
         drawTextInput(target, text_, {{x + 114.0f, y + 146.0f}, {90.0f, 42.0f}}, customSecInput_, "ss",
-                      mousePos_, mousePressedEdge_, dt);
+                      mousePos_, mousePressedEdge_, mouseDown_, dt);
         if (drawButton(target, text_, {{x + 220.0f, y + 146.0f}, {w - 220.0f, 42.0f}}, tr("setup.timesrc.custom_btn"),
                        {ButtonStyle::Variant::Secondary, IconType::Clock, false, 15},
                        nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
@@ -600,8 +600,8 @@ void App::renderMultiMenu(sf::RenderTarget& target, float dt) {
                    {ButtonStyle::Variant::Secondary, IconType::Play, false, 16},
                    nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
         sound_.playClick();
-        joinCodeInput_.value.clear();
-        joinIpInput_.value.clear();
+        joinCodeInput_.setValue("");
+        joinIpInput_.setValue("");
         joinCodeInput_.focused = true;
         joinIpInput_.focused = false;
         multiError_.clear();
@@ -632,9 +632,9 @@ void App::renderMultiJoinCode(sf::RenderTarget& target, float dt) {
     text_.draw(target, tr("multi.join_desc"), {x, card.position.y + 58.0f}, 13, theme::TextSecondary, false);
 
     drawTextInput(target, text_, {{x, card.position.y + 98.0f}, {w, 48.0f}}, joinCodeInput_,
-                  tr("multi.join_placeholder"), mousePos_, mousePressedEdge_, dt, !multiError_.empty());
+                  tr("multi.join_placeholder"), mousePos_, mousePressedEdge_, mouseDown_, dt, !multiError_.empty());
     drawTextInput(target, text_, {{x, card.position.y + 158.0f}, {w, 40.0f}}, joinIpInput_,
-                  tr("multi.join_ip_placeholder"), mousePos_, mousePressedEdge_, dt, false);
+                  tr("multi.join_ip_placeholder"), mousePos_, mousePressedEdge_, mouseDown_, dt, false);
 
     if (searching) {
         text_.draw(target, tr("multi.searching"), {x, card.position.y + 208.0f}, 14, theme::Sky, true);
@@ -681,8 +681,8 @@ void App::renderMultiLobby(sf::RenderTarget& target, float dt) {
                    !showLobbySettingsModal_ && !showExitConfirmModal_)) {
         sound_.playClick();
         lobbyDraftConfig_ = snap.lobbyConfig;
-        lobbyMinInput_.value = std::to_string(lobbyDraftConfig_.customMinutes);
-        lobbySecInput_.value = std::to_string(lobbyDraftConfig_.customSeconds);
+        lobbyMinInput_.setValue(std::to_string(lobbyDraftConfig_.customMinutes));
+        lobbySecInput_.setValue(std::to_string(lobbyDraftConfig_.customSeconds));
         showLobbySettingsModal_ = true;
     }
     if (drawButton(target, text_, {{topBtnX, y + 54.0f}, {topBtnW, 44.0f}}, tr("lobby.exit"),
@@ -794,9 +794,9 @@ void App::renderMultiLobby(sf::RenderTarget& target, float dt) {
             if (lobbyDraftConfig_.timeSource == TimeSource::Custom) {
                 text_.draw(target, tr("lobby.cfg.mmss"), {dx, dy + 150.0f}, 14, theme::TextSecondary, false);
                 drawTextInput(target, text_, {{dx + dw - 180.0f, dy + 144.0f}, {80.0f, 36.0f}}, lobbyMinInput_, "mm",
-                              mousePos_, mousePressedEdge_, dt);
+                              mousePos_, mousePressedEdge_, mouseDown_, dt);
                 drawTextInput(target, text_, {{dx + dw - 86.0f, dy + 144.0f}, {80.0f, 36.0f}}, lobbySecInput_, "ss",
-                              mousePos_, mousePressedEdge_, dt);
+                              mousePos_, mousePressedEdge_, mouseDown_, dt);
             }
             toggleRow(dy + 194.0f, tr("lobby.cfg.food"), {tr("lobby.cfg.food_normal"), tr("lobby.cfg.food_special")},
                       lobbyDraftConfig_.foodMode == FoodMode::Special ? 1 : 0,

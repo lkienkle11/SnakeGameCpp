@@ -85,6 +85,9 @@ endif()
 
 add_executable(snake_unit_tests
     tests/unit_tests.cpp
+    src/UI/TextRenderer.cpp
+    src/UI/Icons.cpp
+    src/UI/Widgets.cpp
 )
 target_include_directories(snake_unit_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/doctest")
 target_link_libraries(snake_unit_tests PRIVATE snake_core)

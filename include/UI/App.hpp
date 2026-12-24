@@ -77,9 +77,10 @@ private:
     void handleResize(unsigned int w, unsigned int h);
     sf::View computeUiView() const;
     sf::Vector2f mapPixelToCurrentView(sf::Vector2i pixel) const;
-    void handleKeyPressed(int sfmlKeyCode);
+    void handleKeyPressed(int sfmlKeyCode, bool ctrl = false, bool shift = false);
     void handleTextEntered(const std::string& utf8Char);
-    void handleBackspace();
+    TextInputState* activeTextInput();
+    void onTextInputChanged(TextInputState* inp);
 
     void update(float dt);
     void render(sf::RenderTarget& target, float dt);

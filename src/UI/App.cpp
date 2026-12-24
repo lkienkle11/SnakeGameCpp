@@ -145,17 +145,41 @@ int App::run() {
         I18n::instance().setLanguage("vi");
     }
 
-    nameInput_.value = settings_.ingameName;
-    customMinInput_.value = "02";
-    customSecInput_.value = "00";
-    lobbyMinInput_.value = "02";
-    lobbySecInput_.value = "00";
+    nameInput_.filter = TextFilterMode::AnyUtf8;
+    nameInput_.maxChars = 28;
+    nameInput_.setValue(settings_.ingameName);
 
-    colorHexInputs_[0].value = settings_.snakeColor.toHex();
-    colorHexInputs_[1].value = settings_.wallColor.toHex();
-    colorHexInputs_[2].value = settings_.foodColor.toHex();
-    colorHexInputs_[3].value = settings_.scoreColor.toHex();
-    colorHexInputs_[4].value = settings_.timerColor.toHex();
+    firstTimeNameInput_.filter = TextFilterMode::AnyUtf8;
+    firstTimeNameInput_.maxChars = 28;
+
+    customMinInput_.filter = TextFilterMode::DigitsOnly;
+    customMinInput_.maxChars = 2;
+    customMinInput_.setValue("02");
+    customSecInput_.filter = TextFilterMode::DigitsOnly;
+    customSecInput_.maxChars = 2;
+    customSecInput_.setValue("00");
+
+    lobbyMinInput_.filter = TextFilterMode::DigitsOnly;
+    lobbyMinInput_.maxChars = 2;
+    lobbyMinInput_.setValue("02");
+    lobbySecInput_.filter = TextFilterMode::DigitsOnly;
+    lobbySecInput_.maxChars = 2;
+    lobbySecInput_.setValue("00");
+
+    joinCodeInput_.filter = TextFilterMode::DigitsOnly;
+    joinCodeInput_.maxChars = 6;
+    joinIpInput_.filter = TextFilterMode::IpAddress;
+    joinIpInput_.maxChars = 15;
+
+    for (int i = 0; i < 5; ++i) {
+        colorHexInputs_[i].filter = TextFilterMode::HexColor;
+        colorHexInputs_[i].maxChars = 7;
+    }
+    colorHexInputs_[0].setValue(settings_.snakeColor.toHex());
+    colorHexInputs_[1].setValue(settings_.wallColor.toHex());
+    colorHexInputs_[2].setValue(settings_.foodColor.toHex());
+    colorHexInputs_[3].setValue(settings_.scoreColor.toHex());
+    colorHexInputs_[4].setValue(settings_.timerColor.toHex());
 
     text_.init(opts_.assetsDir);
     if (!opts_.headless) {
@@ -275,12 +299,11 @@ void App::processWindowEvents(sf::RenderWindow& window) {
                 mouseDown_ = false;
             }
         } else if (const auto* kp = event->getIf<sf::Event::KeyPressed>()) {
-            handleKeyPressed(static_cast<int>(kp->code));
+            handleKeyPressed(static_cast<int>(kp->code), kp->control, kp->shift);
         } else if (const auto* te = event->getIf<sf::Event::TextEntered>()) {
             char32_t cp = te->unicode;
-            if (cp == 8) {
-                handleBackspace();
-            } else if (cp >= 32 && cp != 127) {
+            // Control chars (< 32, including Backspace=8 and Ctrl+A/C/V/X=1..26) are handled in KeyPressed
+            if (cp >= 32 && cp != 127) {
                 handleTextEntered(encodeUtf8Codepoint(cp));
             }
         }
@@ -305,10 +328,8 @@ void App::processBridgeInputs(sf::RenderWindow* window) {
                 break;
             case BridgeInputEvent::Type::KeyPress: {
                 int code = jsKeyToSfmlKey(ev.keyName);
-                if (ev.keyName == "Backspace") {
-                    handleBackspace();
-                } else if (code != static_cast<int>(sf::Keyboard::Key::Unknown)) {
-                    handleKeyPressed(code);
+                if (code != static_cast<int>(sf::Keyboard::Key::Unknown)) {
+                    handleKeyPressed(code, ev.ctrl, ev.shift);
                 }
                 break;
             }
@@ -325,16 +346,62 @@ void App::processBridgeInputs(sf::RenderWindow* window) {
     }
 }
 
-void App::handleKeyPressed(int code) {
-    // Keybind modal captures any key!
+TextInputState* App::activeTextInput() {
+    if (screen_ == Screen::Settings) {
+        if (settingsTab_ == 0 && nameInput_.focused) return &nameInput_;
+        if (settingsTab_ == 2) {
+            for (int i = 0; i < 5; ++i) {
+                if (colorHexInputs_[i].focused) return &colorHexInputs_[i];
+            }
+        }
+    } else if (screen_ == Screen::EnterName && firstTimeNameInput_.focused) {
+        return &firstTimeNameInput_;
+    } else if (screen_ == Screen::SingleTimeSource) {
+        if (customMinInput_.focused) return &customMinInput_;
+        if (customSecInput_.focused) return &customSecInput_;
+    } else if (screen_ == Screen::MultiJoinCode) {
+        if (joinCodeInput_.focused) return &joinCodeInput_;
+        if (joinIpInput_.focused) return &joinIpInput_;
+    } else if (screen_ == Screen::MultiLobby && showLobbySettingsModal_) {
+        if (lobbyMinInput_.focused) return &lobbyMinInput_;
+        if (lobbySecInput_.focused) return &lobbySecInput_;
+    }
+    return nullptr;
+}
+
+void App::onTextInputChanged(TextInputState* inp) {
+    if (inp == &nameInput_) {
+        auto vr = validateIngameName(nameInput_.value);
+        if (vr.valid) {
+            settings_.ingameName = nameInput_.value;
+            nameError_.clear();
+            saveSettingsNow();
+        } else {
+            nameError_ = vr.errorMessage;
+        }
+    } else if (inp == &firstTimeNameInput_) {
+        firstTimeNameError_.clear();
+    } else if (screen_ == Screen::Settings && settingsTab_ == 2) {
+        ColorRGBA* targets[5] = {
+            &settings_.snakeColor, &settings_.wallColor, &settings_.foodColor,
+            &settings_.scoreColor, &settings_.timerColor};
+        for (int i = 0; i < 5; ++i) {
+            if (inp == &colorHexInputs_[i]) {
+                ColorRGBA parsed;
+                if (ColorRGBA::fromHex(colorHexInputs_[i].value, parsed)) {
+                    *targets[i] = parsed;
+                    saveSettingsNow();
+                }
+                break;
+            }
+        }
+    }
+}
+
+void App::handleKeyPressed(int code, bool ctrl, bool shift) {
     if (screen_ == Screen::Settings && activeKeybindTarget_ >= 0) {
         capturedKeyCode_ = code;
         capturedKeyLabel_ = keyCodeToShortLabel(code);
-        return;
-    }
-
-    if (code == static_cast<int>(sf::Keyboard::Key::Backspace)) {
-        handleBackspace();
         return;
     }
 
@@ -342,7 +409,7 @@ void App::handleKeyPressed(int code) {
         auto vr = validateIngameName(firstTimeNameInput_.value);
         if (vr.valid) {
             settings_.ingameName = firstTimeNameInput_.value;
-            nameInput_.value = settings_.ingameName;
+            nameInput_.setValue(settings_.ingameName);
             saveSettingsNow();
             bool fromStart = enterNameFromStartup_;
             enterNameFromStartup_ = false;
@@ -353,7 +420,13 @@ void App::handleKeyPressed(int code) {
         return;
     }
 
-    // Gameplay directional controls (customizable!)
+    if (TextInputState* active = activeTextInput()) {
+        if (handleTextInputKey(*active, code, ctrl, shift)) {
+            onTextInputChanged(active);
+        }
+        return;
+    }
+
     auto dispatchDir = [&](SnakeEngine& eng) {
         if (code == settings_.keyLeft.keyCode) eng.queueDirection(Direction::Left);
         else if (code == settings_.keyRight.keyCode) eng.queueDirection(Direction::Right);
@@ -368,95 +441,12 @@ void App::handleKeyPressed(int code) {
     }
 }
 
-void App::handleBackspace() {
-    if (screen_ == Screen::Settings) {
-        if (settingsTab_ == 0 && nameInput_.focused) {
-            popBackUtf8(nameInput_.value);
-            auto vr = validateIngameName(nameInput_.value);
-            if (vr.valid) {
-                settings_.ingameName = nameInput_.value;
-                nameError_.clear();
-                saveSettingsNow();
-            } else {
-                nameError_ = vr.errorMessage;
-            }
-        } else if (settingsTab_ == 2) {
-            for (int i = 0; i < 5; ++i) {
-                if (colorHexInputs_[i].focused) {
-                    popBackUtf8(colorHexInputs_[i].value);
-                }
-            }
-        }
-    } else if (screen_ == Screen::EnterName && firstTimeNameInput_.focused) {
-        popBackUtf8(firstTimeNameInput_.value);
-        firstTimeNameError_.clear();
-    } else if (screen_ == Screen::SingleTimeSource) {
-        if (customMinInput_.focused && !customMinInput_.value.empty()) customMinInput_.value.pop_back();
-        if (customSecInput_.focused && !customSecInput_.value.empty()) customSecInput_.value.pop_back();
-    } else if (screen_ == Screen::MultiJoinCode) {
-        if (joinCodeInput_.focused && !joinCodeInput_.value.empty()) joinCodeInput_.value.pop_back();
-        if (joinIpInput_.focused && !joinIpInput_.value.empty()) joinIpInput_.value.pop_back();
-    } else if (screen_ == Screen::MultiLobby && showLobbySettingsModal_) {
-        if (lobbyMinInput_.focused && !lobbyMinInput_.value.empty()) lobbyMinInput_.value.pop_back();
-        if (lobbySecInput_.focused && !lobbySecInput_.value.empty()) lobbySecInput_.value.pop_back();
-    }
-}
-
 void App::handleTextEntered(const std::string& utf8Char) {
     if (utf8Char.empty()) return;
-
-    auto appendDigitsOnly = [&](TextInputState& inp, size_t maxLen) {
-        if (utf8Char.size() == 1 && utf8Char[0] >= '0' && utf8Char[0] <= '9' && inp.value.size() < maxLen) {
-            inp.value += utf8Char;
+    if (TextInputState* active = activeTextInput()) {
+        if (handleTextInputText(*active, utf8Char)) {
+            onTextInputChanged(active);
         }
-    };
-
-    if (screen_ == Screen::Settings) {
-        if (settingsTab_ == 0 && nameInput_.focused) {
-            if (utf8Length(nameInput_.value) < 28) {
-                nameInput_.value += utf8Char;
-            }
-            auto vr = validateIngameName(nameInput_.value);
-            if (vr.valid) {
-                settings_.ingameName = nameInput_.value;
-                nameError_.clear();
-                saveSettingsNow();
-            } else {
-                nameError_ = vr.errorMessage;
-            }
-        } else if (settingsTab_ == 2) {
-            ColorRGBA* targets[5] = {
-                &settings_.snakeColor, &settings_.wallColor, &settings_.foodColor,
-                &settings_.scoreColor, &settings_.timerColor};
-            for (int i = 0; i < 5; ++i) {
-                if (colorHexInputs_[i].focused && colorHexInputs_[i].value.size() < 7) {
-                    colorHexInputs_[i].value += utf8Char;
-                    ColorRGBA parsed;
-                    if (ColorRGBA::fromHex(colorHexInputs_[i].value, parsed)) {
-                        *targets[i] = parsed;
-                        saveSettingsNow();
-                    }
-                }
-            }
-        }
-    } else if (screen_ == Screen::EnterName && firstTimeNameInput_.focused) {
-        if (utf8Length(firstTimeNameInput_.value) < 28) {
-            firstTimeNameInput_.value += utf8Char;
-            firstTimeNameError_.clear();
-        }
-    } else if (screen_ == Screen::SingleTimeSource) {
-        if (customMinInput_.focused) appendDigitsOnly(customMinInput_, 2);
-        if (customSecInput_.focused) appendDigitsOnly(customSecInput_, 2);
-    } else if (screen_ == Screen::MultiJoinCode) {
-        if (joinCodeInput_.focused) appendDigitsOnly(joinCodeInput_, 6);
-        if (joinIpInput_.focused && utf8Char.size() == 1 &&
-            ((utf8Char[0] >= '0' && utf8Char[0] <= '9') || utf8Char[0] == '.') &&
-            joinIpInput_.value.size() < 15) {
-            joinIpInput_.value += utf8Char;
-        }
-    } else if (screen_ == Screen::MultiLobby && showLobbySettingsModal_) {
-        if (lobbyMinInput_.focused) appendDigitsOnly(lobbyMinInput_, 2);
-        if (lobbySecInput_.focused) appendDigitsOnly(lobbySecInput_, 2);
     }
 }
 

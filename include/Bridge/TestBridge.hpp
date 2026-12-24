@@ -14,6 +14,8 @@ struct BridgeInputEvent {
     Type type = Type::MouseMove;
     int x = 0;
     int y = 0;
+    bool ctrl = false;
+    bool shift = false;
     std::string keyName;
     std::string textUtf8;
 };

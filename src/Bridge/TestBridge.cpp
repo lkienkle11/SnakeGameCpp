@@ -154,7 +154,7 @@ window.addEventListener('keydown', (ev) => {
   if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(ev.code)) {
     ev.preventDefault();
   }
-  sendInput({type: 'keydown', key: ev.key, code: ev.code});
+  sendInput({type: 'keydown', key: ev.key, code: ev.code, ctrl: ev.ctrlKey, shift: ev.shiftKey});
   if (ev.key && ev.key.length === 1 && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
     sendInput({type: 'text', text: ev.key});
   }
@@ -245,6 +245,8 @@ bool TestBridge::start(int port, int width, int height) {
             } else if (type == "keydown") {
                 ev.type = BridgeInputEvent::Type::KeyPress;
                 ev.keyName = j.value("code", j.value("key", ""));
+                ev.ctrl = j.value("ctrl", false);
+                ev.shift = j.value("shift", false);
             } else if (type == "text") {
                 ev.type = BridgeInputEvent::Type::TextUtf8;
                 ev.textUtf8 = j.value("text", "");

@@ -1,11 +1,15 @@
 #include "UI/Widgets.hpp"
 #include "Core/I18n.hpp"
+#include "Core/Utf8Utils.hpp"
 #include "UI/Theme.hpp"
 #include <SFML/Graphics/CircleShape.hpp>
 #include <SFML/Graphics/ConvexShape.hpp>
 #include <SFML/Graphics/RectangleShape.hpp>
+#include <SFML/System/String.hpp>
+#include <SFML/Window/Clipboard.hpp>
 #include <SFML/Window/Keyboard.hpp>
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 
 namespace snake::ui {
@@ -21,7 +25,215 @@ sf::Color lerpColor(sf::Color a, sf::Color b, float t) {
         static_cast<uint8_t>(a.a + (b.a - a.a) * t));
 }
 
+std::vector<char32_t> toCodepoints(const std::string& utf8) {
+    std::vector<char32_t> cps;
+    if (!decodeUtf8(utf8, cps)) {
+        for (unsigned char c : utf8) cps.push_back(static_cast<char32_t>(c));
+    }
+    return cps;
+}
+
+std::string fromCodepoints(const std::vector<char32_t>& cps, size_t start = 0, size_t count = std::string::npos) {
+    std::string out;
+    size_t end = (count == std::string::npos) ? cps.size() : std::min(cps.size(), start + count);
+    for (size_t i = start; i < end; ++i) {
+        out += encodeUtf8Codepoint(cps[i]);
+    }
+    return out;
+}
+
+bool isCodepointAllowed(char32_t cp, TextFilterMode mode) {
+    if (cp < 0x20 || cp == 0x7F) return false;
+    switch (mode) {
+        case TextFilterMode::AnyUtf8:
+            return true;
+        case TextFilterMode::DigitsOnly:
+            return cp >= '0' && cp <= '9';
+        case TextFilterMode::HexColor:
+            return cp == '#' || (cp >= '0' && cp <= '9') ||
+                   (cp >= 'a' && cp <= 'f') || (cp >= 'A' && cp <= 'F');
+        case TextFilterMode::IpAddress:
+            return (cp >= '0' && cp <= '9') || cp == '.';
+    }
+    return true;
+}
+
+size_t hitTestCursorIndex(const TextRenderer& text,
+                          const std::vector<char32_t>& cps,
+                          unsigned int fontSize,
+                          float relX) {
+    if (relX <= 0.0f || cps.empty()) return 0;
+    float prevW = 0.0f;
+    std::string prefix;
+    for (size_t i = 0; i < cps.size(); ++i) {
+        prefix += encodeUtf8Codepoint(cps[i]);
+        float w = text.measureWidth(prefix, fontSize, false);
+        float mid = (prevW + w) * 0.5f;
+        if (relX < mid) return i;
+        prevW = w;
+    }
+    return cps.size();
+}
+
 } // namespace
+
+void TextInputState::setValue(const std::string& v) {
+    value = v;
+    size_t len = utf8Length(value);
+    cursorCp = len;
+    anchorCp = len;
+}
+
+void TextInputState::focusAndSelectAll() {
+    focused = true;
+    caretTimer = 0.0f;
+    anchorCp = 0;
+    cursorCp = utf8Length(value);
+}
+
+std::pair<size_t, size_t> TextInputState::selectionRange() const {
+    return {std::min(cursorCp, anchorCp), std::max(cursorCp, anchorCp)};
+}
+
+bool handleTextInputKey(TextInputState& state, int sfmlKeyCode, bool ctrl, bool shift) {
+    using K = sf::Keyboard::Key;
+    K key = static_cast<K>(sfmlKeyCode);
+    std::vector<char32_t> cps = toCodepoints(state.value);
+    state.cursorCp = std::min(state.cursorCp, cps.size());
+    state.anchorCp = std::min(state.anchorCp, cps.size());
+    state.caretTimer = 0.0f;
+
+    if (ctrl) {
+        if (key == K::A) {
+            state.anchorCp = 0;
+            state.cursorCp = cps.size();
+            return false;
+        }
+        if (key == K::C || key == K::X) {
+            if (state.hasSelection()) {
+                auto [s, e] = state.selectionRange();
+                std::string sel = fromCodepoints(cps, s, e - s);
+                sf::Clipboard::setString(sf::String::fromUtf8(sel.begin(), sel.end()));
+                if (key == K::X) {
+                    cps.erase(cps.begin() + static_cast<std::ptrdiff_t>(s),
+                              cps.begin() + static_cast<std::ptrdiff_t>(e));
+                    state.cursorCp = state.anchorCp = s;
+                    state.value = fromCodepoints(cps);
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (key == K::V) {
+            auto u8 = sf::Clipboard::getString().toUtf8();
+            std::string clip(reinterpret_cast<const char*>(u8.data()), u8.size());
+            return handleTextInputText(state, clip);
+        }
+        return false;
+    }
+
+    if (key == K::Left) {
+        if (!shift && state.hasSelection()) {
+            state.cursorCp = state.selectionRange().first;
+            state.anchorCp = state.cursorCp;
+        } else {
+            if (state.cursorCp > 0) --state.cursorCp;
+            if (!shift) state.anchorCp = state.cursorCp;
+        }
+        return false;
+    }
+    if (key == K::Right) {
+        if (!shift && state.hasSelection()) {
+            state.cursorCp = state.selectionRange().second;
+            state.anchorCp = state.cursorCp;
+        } else {
+            if (state.cursorCp < cps.size()) ++state.cursorCp;
+            if (!shift) state.anchorCp = state.cursorCp;
+        }
+        return false;
+    }
+    if (key == K::Home) {
+        state.cursorCp = 0;
+        if (!shift) state.anchorCp = 0;
+        return false;
+    }
+    if (key == K::End) {
+        state.cursorCp = cps.size();
+        if (!shift) state.anchorCp = state.cursorCp;
+        return false;
+    }
+    if (key == K::Backspace) {
+        if (state.hasSelection()) {
+            auto [s, e] = state.selectionRange();
+            cps.erase(cps.begin() + static_cast<std::ptrdiff_t>(s),
+                      cps.begin() + static_cast<std::ptrdiff_t>(e));
+            state.cursorCp = state.anchorCp = s;
+            state.value = fromCodepoints(cps);
+            return true;
+        }
+        if (state.cursorCp > 0) {
+            cps.erase(cps.begin() + static_cast<std::ptrdiff_t>(state.cursorCp - 1));
+            --state.cursorCp;
+            state.anchorCp = state.cursorCp;
+            state.value = fromCodepoints(cps);
+            return true;
+        }
+        return false;
+    }
+    if (key == K::Delete) {
+        if (state.hasSelection()) {
+            auto [s, e] = state.selectionRange();
+            cps.erase(cps.begin() + static_cast<std::ptrdiff_t>(s),
+                      cps.begin() + static_cast<std::ptrdiff_t>(e));
+            state.cursorCp = state.anchorCp = s;
+            state.value = fromCodepoints(cps);
+            return true;
+        }
+        if (state.cursorCp < cps.size()) {
+            cps.erase(cps.begin() + static_cast<std::ptrdiff_t>(state.cursorCp));
+            state.anchorCp = state.cursorCp;
+            state.value = fromCodepoints(cps);
+            return true;
+        }
+        return false;
+    }
+    return false;
+}
+
+bool handleTextInputText(TextInputState& state, const std::string& utf8Text) {
+    if (utf8Text.empty()) return false;
+    std::vector<char32_t> incoming = toCodepoints(utf8Text);
+    std::vector<char32_t> filtered;
+    for (char32_t cp : incoming) {
+        if (isCodepointAllowed(cp, state.filter)) {
+            filtered.push_back(cp);
+        }
+    }
+    if (filtered.empty()) return false;
+
+    std::vector<char32_t> cps = toCodepoints(state.value);
+    state.cursorCp = std::min(state.cursorCp, cps.size());
+    state.anchorCp = std::min(state.anchorCp, cps.size());
+
+    if (state.hasSelection()) {
+        auto [s, e] = state.selectionRange();
+        cps.erase(cps.begin() + static_cast<std::ptrdiff_t>(s),
+                  cps.begin() + static_cast<std::ptrdiff_t>(e));
+        state.cursorCp = state.anchorCp = s;
+    }
+
+    size_t room = (state.maxChars > cps.size()) ? (state.maxChars - cps.size()) : 0;
+    if (room == 0) return false;
+    if (filtered.size() > room) filtered.resize(room);
+
+    cps.insert(cps.begin() + static_cast<std::ptrdiff_t>(state.cursorCp),
+               filtered.begin(), filtered.end());
+    state.cursorCp += filtered.size();
+    state.anchorCp = state.cursorCp;
+    state.caretTimer = 0.0f;
+    state.value = fromCodepoints(cps);
+    return true;
+}
 
 void drawRoundedRect(sf::RenderTarget& target,
                      sf::FloatRect rect,
@@ -51,10 +263,10 @@ void drawRoundedRect(sf::RenderTarget& target,
     const float pi = 3.14159265f;
 
     const sf::Vector2f centers[4] = {
-        {x + w - r, y + r},         // Top-Right
-        {x + w - r, y + h - r},     // Bottom-Right
-        {x + r, y + h - r},         // Bottom-Left
-        {x + r, y + r},             // Top-Left
+        {x + w - r, y + r},
+        {x + w - r, y + h - r},
+        {x + r, y + h - r},
+        {x + r, y + r},
     };
     const float startAngles[4] = {-pi * 0.5f, 0.0f, pi * 0.5f, pi};
 
@@ -131,7 +343,6 @@ bool drawButton(sf::RenderTarget& target,
     sf::Color fill = lerpColor(baseFill, hoverFill, state.hoverT);
     sf::Color border = lerpColor(baseBorder, hoverBorder, state.hoverT);
 
-    // Subtle glow behind primary button
     if (style.variant == ButtonStyle::Variant::Primary && enabled) {
         sf::FloatRect glowRect{{drawRect.position.x - 2, drawRect.position.y + 2},
                                {drawRect.size.x + 4, drawRect.size.y + 4}};
@@ -169,34 +380,116 @@ void drawTextInput(sf::RenderTarget& target,
                    const std::string& placeholder,
                    sf::Vector2f mousePos,
                    bool mousePressedEdge,
+                   bool mouseDown,
                    float dt,
                    bool isError) {
+    state.totalTime += dt;
+    state.caretTimer += dt;
+
+    const unsigned int fontSize = 15;
+    const float padX = 12.0f;
+    const float textX = rect.position.x + padX;
+    const float textY = rect.position.y + (rect.size.y - fontSize * 1.25f) * 0.5f;
+    const float availW = std::max(20.0f, rect.size.x - padX * 2.0f);
+
+    std::vector<char32_t> cps = toCodepoints(state.value);
+    state.cursorCp = std::min(state.cursorCp, cps.size());
+    state.anchorCp = std::min(state.anchorCp, cps.size());
+
+    // Compute horizontal scroll offset if text exceeds availW
+    float fullW = text.measureWidth(state.value, fontSize, false);
+    float cursorOffsetPx = text.measureWidth(fromCodepoints(cps, 0, state.cursorCp), fontSize, false);
+    float scrollX = 0.0f;
+    if (fullW > availW) {
+        if (cursorOffsetPx > availW - 6.0f) {
+            scrollX = cursorOffsetPx - (availW - 6.0f);
+        }
+        scrollX = std::clamp(scrollX, 0.0f, std::max(0.0f, fullW - availW + 6.0f));
+    }
+
     if (mousePressedEdge) {
         state.focused = rect.contains(mousePos);
-        if (state.focused) state.caretTimer = 0.0f;
+        if (state.focused) {
+            state.caretTimer = 0.0f;
+            float relX = (mousePos.x - textX) + scrollX;
+            size_t hit = hitTestCursorIndex(text, cps, fontSize, relX);
+            if (state.totalTime - state.lastClickTime < 0.35f) {
+                // Double click selects all
+                state.anchorCp = 0;
+                state.cursorCp = cps.size();
+                state.mouseSelecting = false;
+            } else {
+                state.cursorCp = hit;
+                state.anchorCp = hit;
+                state.mouseSelecting = true;
+            }
+            state.lastClickTime = state.totalTime;
+        } else {
+            state.mouseSelecting = false;
+            state.anchorCp = state.cursorCp;
+        }
+    } else if (!mouseDown) {
+        state.mouseSelecting = false;
+    } else if (state.mouseSelecting && state.focused) {
+        float relX = (mousePos.x - textX) + scrollX;
+        state.cursorCp = hitTestCursorIndex(text, cps, fontSize, relX);
+        state.caretTimer = 0.0f;
     }
-    state.caretTimer += dt;
 
     sf::Color border = isError ? theme::Rose : (state.focused ? theme::Emerald : theme::BorderSubtle);
     drawRoundedRect(target, rect, 10.0f, theme::BgInput, border, state.focused || isError ? 1.8f : 1.2f);
 
-    const unsigned int fontSize = 15;
-    const float textY = rect.position.y + (rect.size.y - fontSize * 1.25f) * 0.5f;
-    const float padX = 12.0f;
-
     if (state.value.empty() && !state.focused) {
-        text.draw(target, placeholder, {rect.position.x + padX, textY}, fontSize, theme::TextMuted, false, TextAlign::Left);
-    } else {
-        std::string shown = text.ellipsize(state.value, fontSize, rect.size.x - padX * 2.0f - 4.0f, false);
-        text.draw(target, shown, {rect.position.x + padX, textY}, fontSize, theme::TextPrimary, false, TextAlign::Left);
-        if (state.focused && std::fmod(state.caretTimer, 1.0f) < 0.55f) {
-            float w = text.measureWidth(shown, fontSize, false);
-            float cx = std::min(rect.position.x + rect.size.x - 8.0f, rect.position.x + padX + w + 2.0f);
-            sf::RectangleShape caret({2.0f, rect.size.y * 0.54f});
-            caret.setPosition({cx, rect.position.y + rect.size.y * 0.23f});
-            caret.setFillColor(theme::EmeraldBright);
-            target.draw(caret);
+        text.draw(target, text.ellipsize(placeholder, fontSize, availW, false),
+                  {textX, textY}, fontSize, theme::TextMuted, false, TextAlign::Left);
+        return;
+    }
+
+    // Clip visible substring cleanly if scrolled horizontally
+    size_t visStart = 0;
+    float accStart = 0.0f;
+    while (visStart < cps.size()) {
+        float nextW = text.measureWidth(fromCodepoints(cps, 0, visStart + 1), fontSize, false);
+        if (nextW > scrollX + 1.0f) break;
+        accStart = nextW;
+        ++visStart;
+    }
+    size_t visEnd = visStart;
+    while (visEnd < cps.size()) {
+        float endW = text.measureWidth(fromCodepoints(cps, visStart, (visEnd + 1) - visStart), fontSize, false);
+        if (endW > availW) break;
+        ++visEnd;
+    }
+    (void)accStart;
+
+    // Selection highlight
+    if (state.focused && state.hasSelection()) {
+        auto [s, e] = state.selectionRange();
+        size_t cs = std::max(s, visStart);
+        size_t ce = std::min(e, visEnd);
+        if (ce > cs) {
+            float x0 = textX + text.measureWidth(fromCodepoints(cps, visStart, cs - visStart), fontSize, false);
+            float x1 = textX + text.measureWidth(fromCodepoints(cps, visStart, ce - visStart), fontSize, false);
+            sf::RectangleShape selBox({std::max(4.0f, x1 - x0), rect.size.y * 0.62f});
+            selBox.setPosition({x0, rect.position.y + rect.size.y * 0.19f});
+            selBox.setFillColor(sf::Color(16, 185, 129, 95));
+            target.draw(selBox);
         }
+    }
+
+    std::string visStr = fromCodepoints(cps, visStart, visEnd - visStart);
+    if (!visStr.empty()) {
+        text.draw(target, visStr, {textX, textY}, fontSize, theme::TextPrimary, false, TextAlign::Left);
+    }
+
+    if (state.focused && std::fmod(state.caretTimer, 1.0f) < 0.55f) {
+        size_t clampedCur = std::clamp(state.cursorCp, visStart, visEnd);
+        float w = text.measureWidth(fromCodepoints(cps, visStart, clampedCur - visStart), fontSize, false);
+        float cx = std::min(rect.position.x + rect.size.x - 8.0f, textX + w + 1.0f);
+        sf::RectangleShape caret({2.0f, rect.size.y * 0.54f});
+        caret.setPosition({cx, rect.position.y + rect.size.y * 0.23f});
+        caret.setFillColor(theme::EmeraldBright);
+        target.draw(caret);
     }
 }
 
@@ -282,7 +575,6 @@ void drawDropdownHeader(sf::RenderTarget& target,
     std::string fitted = text.ellipsize(selectedLabel, 14, rect.size.x - (textX - rect.position.x) - 24.0f, false);
     text.draw(target, fitted, {textX, ty}, 14, theme::TextPrimary, false, TextAlign::Left);
 
-    // Small chevron arrow
     float ax = rect.position.x + rect.size.x - 16.0f;
     float ay = rect.position.y + rect.size.y * 0.5f;
     sf::ConvexShape tri(3);

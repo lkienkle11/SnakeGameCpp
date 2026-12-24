@@ -104,9 +104,12 @@ test.describe('Snake Arena C++ SFML 3 E2E Verification', () => {
       await clickCanvas(page, 560, 283);
       await waitForScreen(page, 'Settings');
 
-      // Focus ingame name input (x=300, y=302), clear initial name, and inject UTF-8 foreign name
+      // Focus ingame name input (x=300, y=302), select all via Ctrl+A, delete selection via Backspace, and inject UTF-8 foreign name
       await clickCanvas(page, 300, 302);
-      for (let i = 0; i < 8; i++) await page.keyboard.press('Backspace');
+      await page.keyboard.press('Control+KeyA');
+      await sleep(80);
+      await page.keyboard.press('Backspace');
+      await sleep(80);
       await page.evaluate(() => window.sendUtf8Text('Lê Kiên 桜'));
       await sleep(250);
 
