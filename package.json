@@ -1,0 +1,15 @@
+{
+  "name": "snake-game-cpp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Modern 2D Snake Game in C++ with SFML 3, P2P LAN multiplayer, and Playwright E2E verification",
+  "scripts": {
+    "commitlint": "commitlint --edit",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "^19.6.0",
+    "@commitlint/config-conventional": "^19.6.0",
+    "@playwright/test": "^1.50.0"
+  }
+}

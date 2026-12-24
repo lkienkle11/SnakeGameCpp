@@ -1,0 +1,27 @@
+# Build directories
+build/
+.tmp/
+*.exe
+!third_party/**/*.dll
+!bin/**/*.dll
+
+# Node / Playwright / Commitlint
+node_modules/
+.npm-cache/
+.playwright-cache/
+test-results/
+playwright-report/
+
+# IDE & OS
+.vscode/
+.vs/
+*.user
+*.suo
+*.log
+.DS_Store
+Thumbs.db
+
+# Runtime user data (optional keep defaults clean)
+setting.json
+scores_1p.json
+online_history.json
