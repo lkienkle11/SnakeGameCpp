@@ -179,6 +179,7 @@ private:
 
     // 2P state
     TextInputState joinCodeInput_;
+    TextInputState joinIpInput_;
     std::string multiError_;
     bool showLobbySettingsModal_ = false;
     bool showExitConfirmModal_ = false;

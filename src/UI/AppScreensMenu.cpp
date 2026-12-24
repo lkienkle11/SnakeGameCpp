@@ -594,7 +594,9 @@ void App::renderMultiMenu(sf::RenderTarget& target, float dt) {
                    nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
         sound_.playClick();
         joinCodeInput_.value.clear();
+        joinIpInput_.value.clear();
         joinCodeInput_.focused = true;
+        joinIpInput_.focused = false;
         multiError_.clear();
         switchScreen(Screen::MultiJoinCode);
     }
@@ -611,7 +613,7 @@ void App::renderMultiMenu(sf::RenderTarget& target, float dt) {
 }
 
 void App::renderMultiJoinCode(sf::RenderTarget& target, float dt) {
-    sf::FloatRect card = centeredPanelRect(520.0f, 310.0f, 160.0f);
+    sf::FloatRect card = centeredPanelRect(540.0f, 350.0f, 150.0f);
     drawRoundedRect(target, card, 18.0f, theme::BgSurface, theme::BorderSubtle, 1.3f);
 
     float x = card.position.x + 30.0f;
@@ -622,28 +624,30 @@ void App::renderMultiJoinCode(sf::RenderTarget& target, float dt) {
     text_.draw(target, tr("multi.join_title"), {x, card.position.y + 24.0f}, 22, theme::TextPrimary, true);
     text_.draw(target, tr("multi.join_desc"), {x, card.position.y + 58.0f}, 13, theme::TextSecondary, false);
 
-    drawTextInput(target, text_, {{x, card.position.y + 92.0f}, {w, 48.0f}}, joinCodeInput_,
+    drawTextInput(target, text_, {{x, card.position.y + 98.0f}, {w, 48.0f}}, joinCodeInput_,
                   tr("multi.join_placeholder"), mousePos_, mousePressedEdge_, dt, !multiError_.empty());
+    drawTextInput(target, text_, {{x, card.position.y + 158.0f}, {w, 40.0f}}, joinIpInput_,
+                  tr("multi.join_ip_placeholder"), mousePos_, mousePressedEdge_, dt, false);
 
     if (searching) {
-        text_.draw(target, tr("multi.searching"), {x, card.position.y + 150.0f}, 14, theme::Sky, true);
+        text_.draw(target, tr("multi.searching"), {x, card.position.y + 208.0f}, 14, theme::Sky, true);
     } else if (!multiError_.empty()) {
-        text_.draw(target, multiError_, {x, card.position.y + 150.0f}, 13, theme::Rose, false);
+        text_.draw(target, multiError_, {x, card.position.y + 208.0f}, 13, theme::Rose, false);
     }
 
-    if (drawButton(target, text_, {{x, card.position.y + 236.0f}, {150.0f, 46.0f}}, tr("common.back"),
+    if (drawButton(target, text_, {{x, card.position.y + 258.0f}, {150.0f, 46.0f}}, tr("common.back"),
                    {ButtonStyle::Variant::Ghost, IconType::Back, false, 15},
                    nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
         p2p_.leaveRoom();
         switchScreen(Screen::MultiMenu);
     }
 
-    if (drawButton(target, text_, {{x + w - 200.0f, card.position.y + 236.0f}, {200.0f, 46.0f}}, tr("multi.join_btn"),
+    if (drawButton(target, text_, {{x + w - 200.0f, card.position.y + 258.0f}, {200.0f, 46.0f}}, tr("multi.join_btn"),
                    {ButtonStyle::Variant::Primary, IconType::Check, false, 15},
                    nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt,
                    !searching && joinCodeInput_.value.size() == 6)) {
         multiError_.clear();
-        p2p_.joinRoom(settings_.ingameName, joinCodeInput_.value, opts_.discoveryPort);
+        p2p_.joinRoom(settings_.ingameName, joinCodeInput_.value, opts_.discoveryPort, joinIpInput_.value);
     }
 }
 
@@ -658,6 +662,9 @@ void App::renderMultiLobby(sf::RenderTarget& target, float dt) {
 
     text_.draw(target, tr("lobby.title"), {x, y}, 26, theme::TextPrimary, true);
     text_.draw(target, trFmt("lobby.code", {snap.roomCode}), {x, y + 36.0f}, 20, theme::EmeraldBright, true);
+    if (!snap.localIpSummary.empty()) {
+        text_.draw(target, trFmt("lobby.lan_ip", {snap.localIpSummary}), {x, y + 66.0f}, 13, theme::TextSecondary, false);
+    }
 
     float topBtnW = 160.0f;
     float topBtnX = x + innerW - topBtnW;
@@ -684,7 +691,9 @@ void App::renderMultiLobby(sf::RenderTarget& target, float dt) {
 
     sf::FloatRect myCard{{x, pCardY}, {pCardW, 130.0f}};
     drawRoundedRect(target, myCard, 14.0f, theme::BgInput, theme::Emerald, 1.4f);
-    text_.draw(target, snap.role == P2PRole::Host ? tr("lobby.you_host") : tr("lobby.you"),
+    std::string myRoleTitle = (snap.role == P2PRole::Host ? tr("lobby.you_host") : tr("lobby.you")) +
+                              (snap.myPlatform.empty() ? "" : (" · " + snap.myPlatform));
+    text_.draw(target, myRoleTitle,
                {myCard.position.x + 18.0f, myCard.position.y + 16.0f}, 12, theme::EmeraldBright, true);
     text_.draw(target, snap.myName, {myCard.position.x + 18.0f, myCard.position.y + 44.0f}, 20, theme::TextPrimary, true);
     text_.draw(target, "Ping: " + std::to_string(snap.myPingMs) + " ms",
@@ -693,7 +702,11 @@ void App::renderMultiLobby(sf::RenderTarget& target, float dt) {
     sf::FloatRect oppCard{{x + pCardW + 24.0f, pCardY}, {pCardW, 130.0f}};
     drawRoundedRect(target, oppCard, 14.0f, theme::BgInput,
                     snap.opponentConnected ? theme::Sky : theme::BorderSubtle, 1.4f);
-    text_.draw(target, snap.role == P2PRole::Host ? tr("lobby.opponent") : tr("lobby.host"),
+    std::string oppRoleTitle = (snap.role == P2PRole::Host ? tr("lobby.opponent") : tr("lobby.host")) +
+                               (snap.opponentConnected && !snap.opponentPlatform.empty()
+                                    ? (" · " + snap.opponentPlatform)
+                                    : "");
+    text_.draw(target, oppRoleTitle,
                {oppCard.position.x + 18.0f, oppCard.position.y + 16.0f}, 12, theme::Sky, true);
     text_.draw(target, snap.opponentConnected ? snap.opponentName : tr("lobby.waiting"),
                {oppCard.position.x + 18.0f, oppCard.position.y + 44.0f},

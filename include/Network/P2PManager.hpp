@@ -37,8 +37,11 @@ struct P2PSnapshot {
     P2PRole role = P2PRole::None;
     P2PStatus status = P2PStatus::Idle;
     std::string roomCode;
+    std::string localIpSummary;
     std::string myName;
+    std::string myPlatform;
     std::string opponentName;
+    std::string opponentPlatform;
     bool opponentConnected = false;
     int myPingMs = 0;
     int opponentPingMs = 0;
@@ -52,9 +55,18 @@ struct P2PSnapshot {
 
 class P2PManager {
 public:
+    static constexpr int kProtocolVersion = 1;
     static constexpr unsigned short kDiscoveryPortBase = 54000;
     static constexpr int kDiscoveryPortRange = 6;
     static constexpr int kMaxAllowedPingMs = 600;
+
+    static std::string currentPlatformName();
+    static std::vector<std::string> getLocalIPv4Addresses();
+    static std::vector<std::string> getDirectedBroadcastAddresses();
+
+    // Compact MTU-safe snake body serialization helpers (shared & unit-tested)
+    static std::string encodeCompactSteps(const std::vector<Vec2i>& body);
+    static std::vector<Vec2i> decodeCompactSteps(int hx, int hy, const std::string& steps);
 
     P2PManager();
     ~P2PManager();
@@ -62,8 +74,11 @@ public:
     // Host creates a room with a random 6-digit code
     bool createRoom(const std::string& myName, uint16_t preferredDiscoveryPort = 0);
 
-    // Guest joins a room by 6-digit code on the same LAN/WiFi (or loopback)
-    bool joinRoom(const std::string& myName, const std::string& roomCode, uint16_t targetDiscoveryPort = 0);
+    // Guest joins a room by 6-digit code on LAN/WiFi, or optional direct Host IP
+    bool joinRoom(const std::string& myName,
+                  const std::string& roomCode,
+                  uint16_t targetDiscoveryPort = 0,
+                  const std::string& optionalHostIp = "");
 
     void leaveRoom();
 

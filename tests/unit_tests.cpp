@@ -289,3 +289,20 @@ TEST_CASE("I18n loads vi/en locales, switches languages, and persists language i
     CHECK(loaded.language == "en");
     std::filesystem::remove(path);
 }
+
+TEST_CASE("P2P compact MTU-safe snake encoding roundtrips long snakes cleanly") {
+    std::vector<Vec2i> longBody;
+    for (int y = 0; y < 20; ++y) {
+        if (y % 2 == 0) {
+            for (int x = 0; x < 24; ++x) longBody.push_back({x, y});
+        } else {
+            for (int x = 23; x >= 0; --x) longBody.push_back({x, y});
+        }
+    }
+    std::string steps = P2PManager::encodeCompactSteps(longBody);
+    CHECK(steps.size() == longBody.size() - 1);
+    CHECK(steps.size() < 600); // Well below IPv4 1400-byte MTU!
+    auto decoded = P2PManager::decodeCompactSteps(longBody.front().x, longBody.front().y, steps);
+    CHECK(decoded == longBody);
+    CHECK_FALSE(P2PManager::currentPlatformName().empty());
+}

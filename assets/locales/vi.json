@@ -112,11 +112,13 @@
   "multi.join_title": "Gia nhập phòng LAN",
   "multi.join_desc": "Nhập mã phòng 6 chữ số từ đối phương (cùng mạng LAN/WiFi):",
   "multi.join_placeholder": "Ví dụ: 482910",
+  "multi.join_ip_placeholder": "IP đối phương (tùy chọn nếu khác subnet/router, VD: 192.168.1.15)",
   "multi.searching": "Đang tìm phòng trên mạng LAN...",
   "multi.join_btn": "Vào phòng",
 
   "lobby.title": "Phòng chờ 2 người chơi",
   "lobby.code": "Mã phòng: {0}",
+  "lobby.lan_ip": "IP LAN: {0}",
   "lobby.settings": "Cài đặt",
   "lobby.exit": "Thoát",
   "lobby.you_host": "BẠN (CHỦ PHÒNG)",

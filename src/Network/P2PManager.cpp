@@ -3,10 +3,23 @@
 #include "Core/Utf8Utils.hpp"
 #include <SFML/Network/IpAddress.hpp>
 #include <SFML/Network/UdpSocket.hpp>
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <nlohmann/json.hpp>
 #include <random>
+#include <set>
+
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <iphlpapi.h>
+#else
+#include <arpa/inet.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netinet/in.h>
+#endif
 
 namespace snake {
 
@@ -55,7 +68,143 @@ std::string generate6DigitCode() {
     return std::to_string(dist(rng));
 }
 
+std::optional<sf::IpAddress> parseIPv4String(const std::string& s) {
+    unsigned int a = 0, b = 0, c = 0, d = 0;
+    if (std::sscanf(s.c_str(), "%u.%u.%u.%u", &a, &b, &c, &d) != 4) return std::nullopt;
+    if (a > 255 || b > 255 || c > 255 || d > 255) return std::nullopt;
+    return sf::IpAddress(static_cast<uint8_t>(a), static_cast<uint8_t>(b),
+                         static_cast<uint8_t>(c), static_cast<uint8_t>(d));
+}
+
+std::string ipv4UintToString(uint32_t hostOrderIp) {
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%u.%u.%u.%u",
+                  (hostOrderIp >> 24) & 0xFF,
+                  (hostOrderIp >> 16) & 0xFF,
+                  (hostOrderIp >> 8) & 0xFF,
+                  hostOrderIp & 0xFF);
+    return std::string(buf);
+}
+
+void enumerateInterfaces(std::vector<std::string>& outIps, std::vector<std::string>& outBroadcasts) {
+    std::set<std::string> ips;
+    std::set<std::string> bcasts;
+
+#ifdef _WIN32
+    ULONG bufLen = 15000;
+    std::vector<uint8_t> buf(bufLen);
+    auto* addrs = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buf.data());
+    ULONG flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+    ULONG ret = GetAdaptersAddresses(AF_INET, flags, nullptr, addrs, &bufLen);
+    if (ret == ERROR_BUFFER_OVERFLOW) {
+        buf.resize(bufLen);
+        addrs = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buf.data());
+        ret = GetAdaptersAddresses(AF_INET, flags, nullptr, addrs, &bufLen);
+    }
+    if (ret == NO_ERROR) {
+        for (auto* ad = addrs; ad != nullptr; ad = ad->Next) {
+            if (ad->OperStatus != IfOperStatusUp) continue;
+            if (ad->IfType == IF_TYPE_SOFTWARE_LOOPBACK) continue;
+            for (auto* ua = ad->FirstUnicastAddress; ua != nullptr; ua = ua->Next) {
+                if (!ua->Address.lpSockaddr || ua->Address.lpSockaddr->sa_family != AF_INET) continue;
+                auto* sin = reinterpret_cast<sockaddr_in*>(ua->Address.lpSockaddr);
+                uint32_t ipHost = ntohl(sin->sin_addr.s_addr);
+                if (ipHost == 0) continue;
+                ips.insert(ipv4UintToString(ipHost));
+
+                uint8_t prefix = ua->OnLinkPrefixLength;
+                if (prefix > 0 && prefix < 32) {
+                    uint32_t mask = 0xFFFFFFFFu << (32 - prefix);
+                    uint32_t bcast = (ipHost & mask) | (~mask);
+                    bcasts.insert(ipv4UintToString(bcast));
+                }
+            }
+        }
+    }
+#else
+    struct ifaddrs* ifaddr = nullptr;
+    if (getifaddrs(&ifaddr) == 0) {
+        for (struct ifaddrs* ifa = ifaddr; ifa != nullptr; ifa = ifa->ifa_next) {
+            if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET) continue;
+            if (!(ifa->ifa_flags & IFF_UP) || (ifa->ifa_flags & IFF_LOOPBACK)) continue;
+            auto* sin = reinterpret_cast<sockaddr_in*>(ifa->ifa_addr);
+            uint32_t ipHost = ntohl(sin->sin_addr.s_addr);
+            if (ipHost == 0) continue;
+            ips.insert(ipv4UintToString(ipHost));
+
+            if (ifa->ifa_netmask && ifa->ifa_netmask->sa_family == AF_INET) {
+                auto* maskSin = reinterpret_cast<sockaddr_in*>(ifa->ifa_netmask);
+                uint32_t maskHost = ntohl(maskSin->sin_addr.s_addr);
+                if (maskHost != 0 && maskHost != 0xFFFFFFFFu) {
+                    uint32_t bcast = (ipHost & maskHost) | (~maskHost);
+                    bcasts.insert(ipv4UintToString(bcast));
+                }
+            }
+        }
+        freeifaddrs(ifaddr);
+    }
+#endif
+
+    outIps.assign(ips.begin(), ips.end());
+    outBroadcasts.assign(bcasts.begin(), bcasts.end());
+}
+
 } // namespace
+
+std::string P2PManager::currentPlatformName() {
+#if defined(_WIN32)
+    return "Windows";
+#elif defined(__APPLE__)
+    return "macOS";
+#elif defined(__linux__)
+    return "Linux";
+#else
+    return "Unix";
+#endif
+}
+
+std::vector<std::string> P2PManager::getLocalIPv4Addresses() {
+    std::vector<std::string> ips, bcasts;
+    enumerateInterfaces(ips, bcasts);
+    return ips;
+}
+
+std::vector<std::string> P2PManager::getDirectedBroadcastAddresses() {
+    std::vector<std::string> ips, bcasts;
+    enumerateInterfaces(ips, bcasts);
+    return bcasts;
+}
+
+std::string P2PManager::encodeCompactSteps(const std::vector<Vec2i>& body) {
+    if (body.size() <= 1) return "";
+    std::string steps;
+    steps.reserve(body.size() - 1);
+    for (size_t i = 1; i < body.size(); ++i) {
+        int dx = body[i].x - body[i - 1].x;
+        int dy = body[i].y - body[i - 1].y;
+        if (dx == 1 && dy == 0) steps.push_back('R');
+        else if (dx == -1 && dy == 0) steps.push_back('L');
+        else if (dx == 0 && dy == 1) steps.push_back('D');
+        else if (dx == 0 && dy == -1) steps.push_back('U');
+        else return ""; // Non-contiguous fallback
+    }
+    return steps;
+}
+
+std::vector<Vec2i> P2PManager::decodeCompactSteps(int hx, int hy, const std::string& steps) {
+    std::vector<Vec2i> body;
+    body.reserve(steps.size() + 1);
+    Vec2i cur{hx, hy};
+    body.push_back(cur);
+    for (char c : steps) {
+        if (c == 'R') cur.x += 1;
+        else if (c == 'L') cur.x -= 1;
+        else if (c == 'D') cur.y += 1;
+        else if (c == 'U') cur.y -= 1;
+        body.push_back(cur);
+    }
+    return body;
+}
 
 struct P2PManager::Impl {
     mutable std::mutex mtx;
@@ -67,6 +216,8 @@ struct P2PManager::Impl {
     unsigned short boundDiscoveryPort = 0;
     unsigned short boundGamePort = 0;
     unsigned short guestTargetDiscoveryPort = 0;
+    std::string optionalHostIp;
+    std::vector<sf::IpAddress> probeTargets;
 
     P2PSnapshot snap;
     bool hasPeerEndpoint = false;
@@ -79,13 +230,12 @@ struct P2PManager::Impl {
     int64_t lastPeerSeenMs = 0;
     int64_t lastStateSentMs = 0;
 
-    // Outgoing local state buffered for network thread
     bool hasLocalStateToSend = false;
     RemoteGameState localStateCache;
     std::atomic<int> simExtraLatencyMs{0};
 
     void sendJson(sf::UdpSocket& sock, const nlohmann::json& j, sf::IpAddress addr, unsigned short port) {
-        std::string payload = j.dump();
+        std::string payload = j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
         (void)sock.send(payload.data(), payload.size(), addr, port);
     }
 
@@ -101,6 +251,8 @@ struct P2PManager::Impl {
         boundDiscoveryPort = 0;
         boundGamePort = 0;
         guestTargetDiscoveryPort = 0;
+        optionalHostIp.clear();
+        probeTargets.clear();
     }
 };
 
@@ -154,7 +306,19 @@ bool P2PManager::createRoom(const std::string& myName, uint16_t preferredDiscove
     impl_->snap.status = P2PStatus::Hosting;
     impl_->snap.roomCode = generate6DigitCode();
     impl_->snap.myName = myName;
+    impl_->snap.myPlatform = currentPlatformName();
     impl_->snap.myPingMs = 1;
+
+    auto ips = getLocalIPv4Addresses();
+    if (!ips.empty()) {
+        impl_->snap.localIpSummary = ips.front();
+        for (size_t i = 1; i < ips.size() && i < 2; ++i) {
+            impl_->snap.localIpSummary += " / " + ips[i];
+        }
+    } else {
+        impl_->snap.localIpSummary = "127.0.0.1";
+    }
+
     impl_->lastPingSentMs = nowMs();
     impl_->lastPeerSeenMs = 0;
 
@@ -162,7 +326,10 @@ bool P2PManager::createRoom(const std::string& myName, uint16_t preferredDiscove
     return true;
 }
 
-bool P2PManager::joinRoom(const std::string& myName, const std::string& roomCode, uint16_t targetDiscoveryPort) {
+bool P2PManager::joinRoom(const std::string& myName,
+                          const std::string& roomCode,
+                          uint16_t targetDiscoveryPort,
+                          const std::string& optionalHostIp) {
     leaveRoom();
 
     std::lock_guard<std::mutex> lk(impl_->mtx);
@@ -174,12 +341,28 @@ bool P2PManager::joinRoom(const std::string& myName, const std::string& roomCode
     }
     impl_->boundGamePort = impl_->gameSock.getLocalPort();
     impl_->guestTargetDiscoveryPort = targetDiscoveryPort;
+    impl_->optionalHostIp = optionalHostIp;
+
+    impl_->probeTargets.clear();
+    if (!optionalHostIp.empty()) {
+        if (auto parsed = parseIPv4String(optionalHostIp)) {
+            impl_->probeTargets.push_back(*parsed);
+        }
+    }
+    impl_->probeTargets.push_back(sf::IpAddress::LocalHost);
+    for (const auto& bcastStr : getDirectedBroadcastAddresses()) {
+        if (auto parsed = parseIPv4String(bcastStr)) {
+            impl_->probeTargets.push_back(*parsed);
+        }
+    }
+    impl_->probeTargets.push_back(sf::IpAddress::Broadcast);
 
     impl_->snap = P2PSnapshot{};
     impl_->snap.role = P2PRole::Guest;
     impl_->snap.status = P2PStatus::Searching;
     impl_->snap.roomCode = roomCode;
     impl_->snap.myName = myName;
+    impl_->snap.myPlatform = currentPlatformName();
     impl_->joinStartMs = nowMs();
     impl_->lastProbeMs = 0;
 
@@ -225,7 +408,6 @@ void P2PManager::startMatch(const MatchConfig& cfg) {
 
     if (impl_->hasPeerEndpoint) {
         nlohmann::json msg = {{"type", "START_MATCH"}, {"config", matchConfigToJson(finalCfg)}};
-        // Send twice over UDP to minimize packet loss
         impl_->sendJson(impl_->gameSock, msg, impl_->peerIp, impl_->peerGamePort);
         impl_->sendJson(impl_->gameSock, msg, impl_->peerIp, impl_->peerGamePort);
     }
@@ -317,7 +499,6 @@ void P2PManager::workerLoop() {
     while (impl_->running.load()) {
         const int64_t tNow = nowMs();
 
-        // Optional simulated latency (used in automated tests to verify >600ms lag rule)
         int simLat = impl_->simExtraLatencyMs.load();
         if (simLat > 0) {
             std::this_thread::sleep_for(std::chrono::milliseconds(std::min(simLat, 50)));
@@ -357,8 +538,10 @@ void P2PManager::workerLoop() {
                             }
                             nlohmann::json ok = {
                                 {"type", "DISCOVER_ACK"},
+                                {"proto", kProtocolVersion},
                                 {"roomCode", impl_->snap.roomCode},
                                 {"hostName", impl_->snap.myName},
+                                {"hostPlatform", impl_->snap.myPlatform},
                                 {"hostGamePort", impl_->boundGamePort},
                                 {"echoTs", probeTs},
                                 {"config", matchConfigToJson(impl_->snap.lobbyConfig)},
@@ -370,27 +553,31 @@ void P2PManager::workerLoop() {
                 }
             }
 
-            // 2. Guest searching broadcast/probe
+            // 2. Guest searching broadcast/subnet-broadcast/direct-IP probe
             if (impl_->snap.role == P2PRole::Guest && impl_->snap.status == P2PStatus::Searching) {
                 if (tNow - impl_->joinStartMs > 2800) {
                     impl_->snap.status = P2PStatus::Error;
                     impl_->snap.errorMessage = tr("err.p2p.not_found");
-                } else if (tNow - impl_->lastProbeMs >= 250) {
+                } else if (tNow - impl_->lastProbeMs >= 220) {
                     impl_->lastProbeMs = tNow;
                     nlohmann::json probe = {
                         {"type", "DISCOVER"},
+                        {"proto", kProtocolVersion},
                         {"roomCode", impl_->snap.roomCode},
                         {"playerName", impl_->snap.myName},
+                        {"playerPlatform", impl_->snap.myPlatform},
                         {"ts", tNow},
                     };
                     if (impl_->guestTargetDiscoveryPort != 0) {
-                        impl_->sendJson(impl_->gameSock, probe, sf::IpAddress::LocalHost, impl_->guestTargetDiscoveryPort);
-                        impl_->sendJson(impl_->gameSock, probe, sf::IpAddress::Broadcast, impl_->guestTargetDiscoveryPort);
+                        for (const auto& addr : impl_->probeTargets) {
+                            impl_->sendJson(impl_->gameSock, probe, addr, impl_->guestTargetDiscoveryPort);
+                        }
                     } else {
                         for (int i = 0; i < kDiscoveryPortRange; ++i) {
                             unsigned short p = static_cast<unsigned short>(kDiscoveryPortBase + i);
-                            impl_->sendJson(impl_->gameSock, probe, sf::IpAddress::LocalHost, p);
-                            impl_->sendJson(impl_->gameSock, probe, sf::IpAddress::Broadcast, p);
+                            for (const auto& addr : impl_->probeTargets) {
+                                impl_->sendJson(impl_->gameSock, probe, addr, p);
+                            }
                         }
                     }
                 }
@@ -425,6 +612,7 @@ void P2PManager::workerLoop() {
                             int rtt = static_cast<int>(tNow - echoTs) + simLat;
                             if (rtt < 1) rtt = 1;
                             std::string hostName = j.value("hostName", "");
+                            std::string hostPlatform = j.value("hostPlatform", "Unknown");
 
                             if (areNamesEqualCaseSensitive(hostName, impl_->snap.myName)) {
                                 impl_->snap.status = P2PStatus::Error;
@@ -442,18 +630,22 @@ void P2PManager::workerLoop() {
                             impl_->peerGamePort = hostGamePort;
                             impl_->hasPeerEndpoint = true;
                             impl_->snap.opponentName = hostName;
+                            impl_->snap.opponentPlatform = hostPlatform;
                             impl_->snap.myPingMs = rtt;
                             impl_->snap.lobbyConfig = jsonToMatchConfig(j["config"]);
 
                             nlohmann::json joinReq = {
                                 {"type", "JOIN_REQ"},
+                                {"proto", kProtocolVersion},
                                 {"roomCode", impl_->snap.roomCode},
                                 {"playerName", impl_->snap.myName},
+                                {"playerPlatform", impl_->snap.myPlatform},
                                 {"pingMs", rtt},
                             };
                             impl_->sendJson(impl_->gameSock, joinReq, impl_->peerIp, impl_->peerGamePort);
                         } else if (type == "JOIN_REQ" && impl_->snap.role == P2PRole::Host) {
                             std::string guestName = j.value("playerName", "");
+                            std::string guestPlatform = j.value("playerPlatform", "Unknown");
                             if (impl_->snap.opponentConnected) {
                                 nlohmann::json err = {{"type", "JOIN_ERR"}, {"reason", "ROOM_FULL"}};
                                 impl_->sendJson(impl_->gameSock, err, *senderIp, senderPort);
@@ -469,19 +661,23 @@ void P2PManager::workerLoop() {
                             impl_->hasPeerEndpoint = true;
                             impl_->snap.opponentConnected = true;
                             impl_->snap.opponentName = guestName;
+                            impl_->snap.opponentPlatform = guestPlatform;
                             impl_->snap.opponentPingMs = j.value("pingMs", 1);
                             impl_->snap.status = P2PStatus::InLobby;
                             impl_->lastPeerSeenMs = tNow;
 
                             nlohmann::json joinOk = {
                                 {"type", "JOIN_OK"},
+                                {"proto", kProtocolVersion},
                                 {"hostName", impl_->snap.myName},
+                                {"hostPlatform", impl_->snap.myPlatform},
                                 {"config", matchConfigToJson(impl_->snap.lobbyConfig)},
                             };
                             impl_->sendJson(impl_->gameSock, joinOk, impl_->peerIp, impl_->peerGamePort);
                         } else if (type == "JOIN_OK" && impl_->snap.role == P2PRole::Guest) {
                             impl_->snap.opponentConnected = true;
                             impl_->snap.opponentName = j.value("hostName", impl_->snap.opponentName);
+                            impl_->snap.opponentPlatform = j.value("hostPlatform", impl_->snap.opponentPlatform);
                             impl_->snap.lobbyConfig = jsonToMatchConfig(j["config"]);
                             impl_->snap.status = P2PStatus::InLobby;
                             impl_->lastPeerSeenMs = tNow;
@@ -505,6 +701,7 @@ void P2PManager::workerLoop() {
                             impl_->lastPeerSeenMs = tNow;
                             impl_->snap.opponentConnected = false;
                             impl_->snap.opponentName.clear();
+                            impl_->snap.opponentPlatform.clear();
                             impl_->hasPeerEndpoint = false;
                             impl_->snap.peerLeft = true;
                             if (impl_->snap.role == P2PRole::Host) {
@@ -543,7 +740,11 @@ void P2PManager::workerLoop() {
                             rs.food = {j.value("fx", 0), j.value("fy", 0)};
                             rs.pingMs = j.value("ping", 1);
                             impl_->snap.opponentPingMs = rs.pingMs;
-                            if (j.contains("body") && j["body"].is_array()) {
+
+                            if (j.contains("steps") && j["steps"].is_string() && j.contains("hx") && j.contains("hy")) {
+                                rs.body = decodeCompactSteps(
+                                    j.value("hx", 0), j.value("hy", 0), j.value("steps", ""));
+                            } else if (j.contains("body") && j["body"].is_array()) {
                                 for (const auto& pt : j["body"]) {
                                     if (pt.is_array() && pt.size() == 2) {
                                         rs.body.push_back({pt[0].get<int>(), pt[1].get<int>()});
@@ -557,7 +758,7 @@ void P2PManager::workerLoop() {
                 }
             }
 
-            // 4. Periodic heartbeat PING & STATE_SYNC
+            // 4. Periodic heartbeat PING & MTU-safe STATE_SYNC
             if (impl_->hasPeerEndpoint && impl_->snap.opponentConnected) {
                 if (tNow - impl_->lastPingSentMs >= 450) {
                     impl_->lastPingSentMs = tNow;
@@ -572,10 +773,6 @@ void P2PManager::workerLoop() {
                     impl_->lastStateSentMs = tNow;
                     impl_->hasLocalStateToSend = false;
                     const auto& ls = impl_->localStateCache;
-                    nlohmann::json bodyArr = nlohmann::json::array();
-                    for (const auto& p : ls.body) {
-                        bodyArr.push_back({p.x, p.y});
-                    }
                     nlohmann::json st = {
                         {"type", "STATE_SYNC"},
                         {"score", ls.score},
@@ -586,8 +783,19 @@ void P2PManager::workerLoop() {
                         {"fx", ls.food.x},
                         {"fy", ls.food.y},
                         {"ping", impl_->snap.myPingMs},
-                        {"body", bodyArr},
                     };
+                    std::string steps = encodeCompactSteps(ls.body);
+                    if (!ls.body.empty() && (!steps.empty() || ls.body.size() == 1)) {
+                        st["hx"] = ls.body.front().x;
+                        st["hy"] = ls.body.front().y;
+                        st["steps"] = steps;
+                    } else {
+                        nlohmann::json bodyArr = nlohmann::json::array();
+                        for (const auto& p : ls.body) {
+                            bodyArr.push_back({p.x, p.y});
+                        }
+                        st["body"] = bodyArr;
+                    }
                     impl_->sendJson(impl_->gameSock, st, impl_->peerIp, impl_->peerGamePort);
                 }
             }

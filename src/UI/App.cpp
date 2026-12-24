@@ -366,8 +366,9 @@ void App::handleBackspace() {
     } else if (screen_ == Screen::SingleTimeSource) {
         if (customMinInput_.focused && !customMinInput_.value.empty()) customMinInput_.value.pop_back();
         if (customSecInput_.focused && !customSecInput_.value.empty()) customSecInput_.value.pop_back();
-    } else if (screen_ == Screen::MultiJoinCode && joinCodeInput_.focused) {
-        if (!joinCodeInput_.value.empty()) joinCodeInput_.value.pop_back();
+    } else if (screen_ == Screen::MultiJoinCode) {
+        if (joinCodeInput_.focused && !joinCodeInput_.value.empty()) joinCodeInput_.value.pop_back();
+        if (joinIpInput_.focused && !joinIpInput_.value.empty()) joinIpInput_.value.pop_back();
     } else if (screen_ == Screen::MultiLobby && showLobbySettingsModal_) {
         if (lobbyMinInput_.focused && !lobbyMinInput_.value.empty()) lobbyMinInput_.value.pop_back();
         if (lobbySecInput_.focused && !lobbySecInput_.value.empty()) lobbySecInput_.value.pop_back();
@@ -419,8 +420,13 @@ void App::handleTextEntered(const std::string& utf8Char) {
     } else if (screen_ == Screen::SingleTimeSource) {
         if (customMinInput_.focused) appendDigitsOnly(customMinInput_, 2);
         if (customSecInput_.focused) appendDigitsOnly(customSecInput_, 2);
-    } else if (screen_ == Screen::MultiJoinCode && joinCodeInput_.focused) {
-        appendDigitsOnly(joinCodeInput_, 6);
+    } else if (screen_ == Screen::MultiJoinCode) {
+        if (joinCodeInput_.focused) appendDigitsOnly(joinCodeInput_, 6);
+        if (joinIpInput_.focused && utf8Char.size() == 1 &&
+            ((utf8Char[0] >= '0' && utf8Char[0] <= '9') || utf8Char[0] == '.') &&
+            joinIpInput_.value.size() < 15) {
+            joinIpInput_.value += utf8Char;
+        }
     } else if (screen_ == Screen::MultiLobby && showLobbySettingsModal_) {
         if (lobbyMinInput_.focused) appendDigitsOnly(lobbyMinInput_, 2);
         if (lobbySecInput_.focused) appendDigitsOnly(lobbySecInput_, 2);

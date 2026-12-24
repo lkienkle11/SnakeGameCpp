@@ -112,11 +112,13 @@
   "multi.join_title": "Join LAN Room",
   "multi.join_desc": "Enter the 6-digit room code from your opponent (same LAN/WiFi):",
   "multi.join_placeholder": "e.g. 482910",
+  "multi.join_ip_placeholder": "Host IP (optional if different subnet/VPN, e.g. 192.168.1.15)",
   "multi.searching": "Searching LAN for room...",
   "multi.join_btn": "Join Room",
 
   "lobby.title": "2-Player Room Lobby",
   "lobby.code": "Room Code: {0}",
+  "lobby.lan_ip": "LAN IP: {0}",
   "lobby.settings": "Settings",
   "lobby.exit": "Exit",
   "lobby.you_host": "YOU (HOST)",

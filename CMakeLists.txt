@@ -89,6 +89,11 @@ add_executable(snake_unit_tests
 target_include_directories(snake_unit_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/doctest")
 target_link_libraries(snake_unit_tests PRIVATE snake_core)
 
+add_executable(p2p_cross_peer
+    tests/p2p_cross_peer.cpp
+)
+target_link_libraries(p2p_cross_peer PRIVATE snake_core)
+
 if(WIN32)
     file(GLOB SFML_DLLS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/sfml/bin/*.dll")
     file(GLOB RUNTIME_DLLS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/runtime_dlls/*.dll")
