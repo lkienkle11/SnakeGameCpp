@@ -1,4 +1,5 @@
 #include "UI/Widgets.hpp"
+#include "Core/I18n.hpp"
 #include "UI/Theme.hpp"
 #include <SFML/Graphics/CircleShape.hpp>
 #include <SFML/Graphics/ConvexShape.hpp>
@@ -378,10 +379,10 @@ std::string keyCodeToShortLabel(int sfmlKeyCode) {
         return "F" + std::to_string(1 + (sfmlKeyCode - static_cast<int>(K::F1)));
     }
     switch (key) {
-        case K::Left: return "Mũi tên trái";
-        case K::Right: return "Mũi tên phải";
-        case K::Up: return "Mũi tên lên";
-        case K::Down: return "Mũi tên xuống";
+        case K::Left: return tr("key.left");
+        case K::Right: return tr("key.right");
+        case K::Up: return tr("key.up");
+        case K::Down: return tr("key.down");
         case K::Space: return "Space";
         case K::Enter: return "Enter";
         case K::Escape: return "Esc";

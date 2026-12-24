@@ -1,4 +1,5 @@
 #include "Core/Utf8Utils.hpp"
+#include "Core/I18n.hpp"
 
 namespace snake {
 
@@ -91,26 +92,26 @@ size_t utf8Length(const std::string& utf8) {
 NameValidationResult validateIngameName(const std::string& name) {
     NameValidationResult res;
     if (name.empty()) {
-        res.errorMessage = "Tên ingame không được để trống";
+        res.errorMessage = tr("err.name.empty");
         return res;
     }
     std::vector<char32_t> cps;
     if (!decodeUtf8(name, cps)) {
-        res.errorMessage = "Tên chứa mã UTF-8 không hợp lệ";
+        res.errorMessage = tr("err.name.utf8");
         return res;
     }
     if (cps.empty()) {
-        res.errorMessage = "Tên ingame không được để trống";
+        res.errorMessage = tr("err.name.empty");
         return res;
     }
     if (isUnicodeSpace(cps.front()) || isUnicodeSpace(cps.back())) {
-        res.errorMessage = "Tên không được chứa khoảng trắng ở đầu hoặc cuối";
+        res.errorMessage = tr("err.name.trim");
         return res;
     }
     size_t nonSpace = 0;
     for (char32_t cp : cps) {
         if (cp < 0x20 || cp == 0x7F) {
-            res.errorMessage = "Tên không được chứa ký tự điều khiển";
+            res.errorMessage = tr("err.name.ctrl");
             return res;
         }
         if (!isUnicodeSpace(cp)) {
@@ -119,15 +120,15 @@ NameValidationResult validateIngameName(const std::string& name) {
     }
     res.nonSpaceCount = nonSpace;
     if (nonSpace == 0) {
-        res.errorMessage = "Tên không được chỉ chứa khoảng trắng";
+        res.errorMessage = tr("err.name.spaces");
         return res;
     }
     if (nonSpace < 3) {
-        res.errorMessage = "Tên phải có ít nhất 3 ký tự (không tính khoảng trắng)";
+        res.errorMessage = tr("err.name.minlen");
         return res;
     }
     if (cps.size() > 28) {
-        res.errorMessage = "Tên tối đa 28 ký tự";
+        res.errorMessage = tr("err.name.maxlen");
         return res;
     }
     res.valid = true;

@@ -14,8 +14,13 @@ Modern 2D Snake game written in C++17 with **SFML 3.1.0**, featuring single-play
   - Real-time ping display (`ms`), synchronized lobby match settings, live opponent spectating (`Quan sát đối phương`), and persistent `online_history.json`
 - **Settings & Customization**:
   - Auto-saved real-time to `setting.json`
+  - **Extensible i18n (`vi` / `en`)**: Switch live between Tiếng Việt (default) and English in Settings -> Display, backed by `assets/locales/*.json`
+  - **Responsive Desktop Window**: Resizable from compact (`800×520`) to widescreen/maximized (`1440×900+`) with proportional UI scaling and dynamic arena expansion
   - UTF-8 ingame name validation (`>= 3` non-space chars, no leading/trailing spaces)
   - 4 independent procedural audio volume sliders, 30/60 FPS selector, score HUD position, food shape, color presets + hex input, and interactive keyboard remapping modal
+- **Cross-Platform & Automated Release v1.0.0**:
+  - Targets **Windows 7+** (`_WIN32_WINNT=0x0601`), **Ubuntu 20.04+**, and **macOS 15**
+  - Packaging scripts in `packaging/` (`build_windows.ps1`, `build_linux_deb.sh`, `build_macos_dmg.sh`) and automated GitHub Actions release workflow in `.github/workflows/release.yml` creating `.exe`, `.deb`, and `.dmg` on push to `main`!
 - **Multithreading**:
   - Dedicated P2P UDP networking & RTT heartbeat thread (`P2PManager`)
   - Optional HTTP/Canvas test bridge thread (`--test-bridge <port>`) for automated Playwright E2E testing & video capture

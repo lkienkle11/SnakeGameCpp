@@ -1,6 +1,7 @@
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include <doctest.h>
 
+#include "Core/I18n.hpp"
 #include "Core/Leaderboard.hpp"
 #include "Core/MapGenerator.hpp"
 #include "Core/Settings.hpp"
@@ -258,4 +259,33 @@ TEST_CASE("P2P LAN Discovery, Join, Validation Errors (Dup Name, Full Room, >600
         }
         CHECK(lagGuest.snapshot().status == P2PStatus::Error);
     }
+}
+
+TEST_CASE("I18n loads vi/en locales, switches languages, and persists language in setting.json") {
+    auto& i18n = I18n::instance();
+    i18n.init("assets");
+    REQUIRE(i18n.availableLanguages().size() >= 2);
+
+    REQUIRE(i18n.setLanguage("vi"));
+    CHECK(tr("menu.start") == "Bắt đầu");
+    CHECK(tr("key.down") == "Mũi tên xuống");
+
+    REQUIRE(i18n.setLanguage("en"));
+    CHECK(tr("menu.start") == "Start Game");
+    CHECK(tr("key.down") == "Down Arrow");
+    CHECK(validateIngameName("ab").errorMessage == "Name needs at least 3 non-space characters");
+
+    // Restore default
+    REQUIRE(i18n.setLanguage("vi"));
+
+    std::string path = "test_i18n_setting.json";
+    std::filesystem::remove(path);
+    GameSettings s = GameSettings::defaults();
+    s.language = "en";
+    REQUIRE(s.saveToFile(path));
+
+    GameSettings loaded = GameSettings::defaults();
+    REQUIRE(loaded.loadFromFile(path));
+    CHECK(loaded.language == "en");
+    std::filesystem::remove(path);
 }

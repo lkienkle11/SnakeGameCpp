@@ -1,4 +1,5 @@
 #include "UI/App.hpp"
+#include "Core/I18n.hpp"
 #include "UI/Theme.hpp"
 #include <SFML/Graphics/CircleShape.hpp>
 #include <SFML/Graphics/RectangleShape.hpp>
@@ -69,6 +70,7 @@ void App::drawBoard(sf::RenderTarget& target,
     (void)dt;
     const auto& map = eng.map();
     float cellSize = std::floor(std::min(area.size.x / map.width, area.size.y / map.height));
+    cellSize = std::max(8.0f, cellSize);
     float gridW = cellSize * map.width;
     float gridH = cellSize * map.height;
 
@@ -81,12 +83,10 @@ void App::drawBoard(sf::RenderTarget& target,
     float ox = std::floor(area.position.x + (area.size.x - gridW) * 0.5f) + shakeOffset.x;
     float oy = std::floor(area.position.y + (area.size.y - gridH) * 0.5f) + shakeOffset.y;
 
-    // Outer map border wall (using settings_.wallColor)
     sf::Color wallCol = toSf(settings_.wallColor);
     drawRoundedRect(target, {{ox - 6.0f, oy - 6.0f}, {gridW + 12.0f, gridH + 12.0f}}, 8.0f,
                     sf::Color(9, 14, 26), wallCol, 5.0f);
 
-    // Subtle checkerboard grid cells
     sf::RectangleShape tile({cellSize, cellSize});
     for (int y = 0; y < map.height; ++y) {
         for (int x = 0; x < map.width; ++x) {
@@ -95,8 +95,7 @@ void App::drawBoard(sf::RenderTarget& target,
             if (obs) {
                 tile.setFillColor(wallCol);
                 target.draw(tile);
-                // Inner bevel highlight on obstacle
-                sf::RectangleShape bevel({cellSize - 4.0f, cellSize - 4.0f});
+                sf::RectangleShape bevel({std::max(1.0f, cellSize - 4.0f), std::max(1.0f, cellSize - 4.0f)});
                 bevel.setPosition({ox + x * cellSize + 2.0f, oy + y * cellSize + 2.0f});
                 bevel.setFillColor(sf::Color(255, 255, 255, 22));
                 target.draw(bevel);
@@ -107,7 +106,6 @@ void App::drawBoard(sf::RenderTarget& target,
         }
     }
 
-    // Food
     if (eng.hasFood()) {
         Vec2i fp = eng.food();
         float pulse = 1.0f + 0.12f * std::sin(animTime_ * 6.0f);
@@ -148,7 +146,6 @@ void App::drawBoard(sf::RenderTarget& target,
         }
     }
 
-    // Smoothly interpolated snake segments
     const auto& cur = eng.snake();
     const auto& prev = eng.prevSnake();
     float t = isSpectating ? 1.0f : eng.moveProgress();
@@ -173,7 +170,6 @@ void App::drawBoard(sf::RenderTarget& target,
         drawRoundedRect(target, segRect, segSize * 0.28f, segCol,
                         i == 0 ? sf::Color(255, 255, 255, 130) : sf::Color::Transparent, i == 0 ? 1.5f : 0.0f);
 
-        // Eyes on snake head
         if (i == 0) {
             sf::Vector2f hc{segRect.position.x + segSize * 0.5f, segRect.position.y + segSize * 0.5f};
             float er = std::max(1.8f, cellSize * 0.08f);
@@ -196,7 +192,6 @@ void App::drawBoard(sf::RenderTarget& target,
         }
     }
 
-    // Particles & floating texts
     for (const auto& p : particles_) {
         float a = 1.0f - (p.life / p.maxLife);
         sf::CircleShape dot(p.size * a);
@@ -226,7 +221,7 @@ void App::drawGameplayHud(sf::RenderTarget& target,
                           float remSec,
                           bool showPing,
                           int pingMs) {
-    float boxW = showOpp ? 235.0f : 190.0f;
+    float boxW = showOpp ? 245.0f : 195.0f;
     float boxH = 38.0f + (showOpp ? 28.0f : 0.0f) + (timed ? 28.0f : 0.0f);
     float bx = (settings_.scorePosition == ScorePosition::TopLeft)
                    ? (boardArea.position.x + 12.0f)
@@ -237,18 +232,21 @@ void App::drawGameplayHud(sf::RenderTarget& target,
     drawRoundedRect(target, hudRect, 12.0f, sf::Color(11, 17, 32, 215), theme::BorderStrong, 1.2f);
 
     float ty = by + 10.0f;
-    std::string myLabel = (showOpp ? "Bạn: " : "Điểm: ") + std::to_string(myScore) + (myStopped ? " (Đã dừng)" : "");
+    std::string myLabel = (showOpp ? trFmt("hud.you", {std::to_string(myScore)})
+                                   : trFmt("hud.score", {std::to_string(myScore)})) +
+                          (myStopped ? tr("hud.stopped") : "");
     text_.draw(target, myLabel, {bx + 14.0f, ty}, 16, toSf(settings_.scoreColor), true);
     ty += 28.0f;
 
     if (showOpp) {
-        std::string oppLabel = "Đối thủ: " + std::to_string(oppScore) + (oppStopped ? " (Đã dừng)" : "");
+        std::string oppLabel = trFmt("hud.opp", {std::to_string(oppScore)}) +
+                               (oppStopped ? tr("hud.stopped") : "");
         text_.draw(target, oppLabel, {bx + 14.0f, ty}, 15, theme::Sky, true);
         ty += 28.0f;
     }
 
     if (timed) {
-        text_.draw(target, "Thời gian: " + formatTimeMmSs(remSec), {bx + 14.0f, ty}, 15, toSf(settings_.timerColor), true);
+        text_.draw(target, trFmt("hud.time", {formatTimeMmSs(remSec)}), {bx + 14.0f, ty}, 15, toSf(settings_.timerColor), true);
     }
 
     if (showPing) {
@@ -261,8 +259,7 @@ void App::drawGameplayHud(sf::RenderTarget& target,
 }
 
 void App::renderGameplay1P(sf::RenderTarget& target, float dt) {
-    // Logo is HIDDEN during gameplay!
-    sf::FloatRect boardArea{{24.0f, 20.0f}, {theme::kWindowW - 48.0f, theme::kWindowH - 40.0f}};
+    sf::FloatRect boardArea{{24.0f, 20.0f}, {windowW_ - 48.0f, windowH_ - 40.0f}};
 
     StepEvents ev = engine1P_.update(dt);
     if (ev.moved) sound_.playMove();
@@ -315,16 +312,16 @@ void App::renderSingleResult(sf::RenderTarget& target, float dt) {
     float y = card.position.y + 24.0f;
 
     bool won = (engine1P_.outcome() == GameOutcome::Won);
-    std::string heading = won ? "BẠN ĐÃ CHIẾN THẮNG!"
-                              : (engine1P_.outcome() == GameOutcome::Timeout ? "HẾT THỜI GIAN!" : "TRÒ CHƠI KẾT THÚC");
+    std::string heading = won ? tr("result.win")
+                              : (engine1P_.outcome() == GameOutcome::Timeout ? tr("result.timeout") : tr("result.gameover"));
     text_.draw(target, heading, {x + w * 0.5f, y}, 26,
                won ? theme::EmeraldBright : theme::RoseSoft, true, TextAlign::Center);
 
-    std::string scoreTitle = (won ? "Điểm tối đa của bạn: " : "Điểm của bạn: ") +
-                             std::to_string(last1PRank_.playerScore);
+    std::string scoreTitle = won ? trFmt("result.max_score", {std::to_string(last1PRank_.playerScore)})
+                                 : trFmt("result.your_score", {std::to_string(last1PRank_.playerScore)});
     text_.draw(target, scoreTitle, {x + w * 0.5f, y + 40.0f}, 18, theme::Gold, true, TextAlign::Center);
 
-    text_.draw(target, "Bảng xếp hạng (Top 5 cao nhất)", {x, y + 84.0f}, 14, theme::TextSecondary, true);
+    text_.draw(target, tr("result.top5"), {x, y + 84.0f}, 14, theme::TextSecondary, true);
 
     float ry = y + 114.0f;
     for (size_t i = 0; i < last1PRank_.top5.size(); ++i) {
@@ -358,13 +355,13 @@ void App::renderSingleResult(sf::RenderTarget& target, float dt) {
     }
 
     float btnY = card.position.y + card.size.y - 62.0f;
-    if (drawButton(target, text_, {{x, btnY}, {210.0f, 46.0f}}, "Chơi lại",
+    if (drawButton(target, text_, {{x, btnY}, {210.0f, 46.0f}}, tr("result.replay"),
                    {ButtonStyle::Variant::Primary, IconType::Play, true, 15},
                    nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
         pending1PConfig_.seed = 0;
         startSinglePlayerMatch();
     }
-    if (drawButton(target, text_, {{x + w - 210.0f, btnY}, {210.0f, 46.0f}}, "Menu chính",
+    if (drawButton(target, text_, {{x + w - 210.0f, btnY}, {210.0f, 46.0f}}, tr("result.main_menu"),
                    {ButtonStyle::Variant::Secondary, IconType::Back, true, 15},
                    nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
         switchScreen(Screen::MainMenu);
@@ -372,10 +369,9 @@ void App::renderSingleResult(sf::RenderTarget& target, float dt) {
 }
 
 void App::renderGameplay2P(sf::RenderTarget& target, float dt) {
-    sf::FloatRect boardArea{{24.0f, 20.0f}, {theme::kWindowW - 48.0f, theme::kWindowH - 40.0f}};
+    sf::FloatRect boardArea{{24.0f, 20.0f}, {windowW_ - 48.0f, windowH_ - 40.0f}};
     auto snap = p2p_.snapshot();
 
-    // Update local engine while still playing
     if (!engine2P_.isFinished()) {
         StepEvents ev = engine2P_.update(dt);
         if (ev.moved) sound_.playMove();
@@ -390,7 +386,6 @@ void App::renderGameplay2P(sf::RenderTarget& target, float dt) {
         }
     }
 
-    // Broadcast local state to opponent
     std::vector<Vec2i> bodyVec(engine2P_.snake().begin(), engine2P_.snake().end());
     p2p_.publishLocalGameState(bodyVec,
                                engine2P_.food(),
@@ -400,7 +395,6 @@ void App::renderGameplay2P(sf::RenderTarget& target, float dt) {
                                engine2P_.outcome(),
                                engine2P_.currentDirection());
 
-    // Update remote view mirror if available
     if (snap.remoteState.valid) {
         remoteView2P_.applyRemoteSnapshot(snap.remoteState.body,
                                           snap.remoteState.food,
@@ -434,36 +428,36 @@ void App::renderGameplay2P(sf::RenderTarget& target, float dt) {
                     displayPing);
 
     if (spectating2P_) {
-        text_.draw(target, "Đang quan sát đối phương: " + snap.opponentName + " (Chỉ xem)",
-                   {theme::kWindowW * 0.5f, 26.0f}, 15, theme::Sky, true, TextAlign::Center);
+        text_.draw(target, trFmt("hud.spectating", {snap.opponentName}),
+                   {windowW_ * 0.5f, 26.0f}, 15, theme::Sky, true, TextAlign::Center);
     }
 
     bool someoneWon = (engine2P_.outcome() == GameOutcome::Won) ||
                       (snap.remoteState.valid && snap.remoteState.outcome == GameOutcome::Won);
     bool bothFinished = myDone && (oppDone || !snap.opponentConnected);
 
-    // Case A: I died/timed out while opponent is still playing -> Show "Quan sát đối phương" overlay
     if (myDone && !someoneWon && !bothFinished && !spectating2P_) {
-        sf::RectangleShape dim({theme::kWindowW, theme::kWindowH});
+        sf::RectangleShape dim({windowW_, windowH_});
         dim.setFillColor(sf::Color(5, 10, 20, 165));
         target.draw(dim);
 
-        sf::FloatRect box{{(theme::kWindowW - 440.0f) * 0.5f, 235.0f}, {440.0f, 190.0f}};
+        float boxW = std::min(440.0f, windowW_ - 40.0f);
+        sf::FloatRect box{{(windowW_ - boxW) * 0.5f, (windowH_ - 190.0f) * 0.5f - 20.0f}, {boxW, 190.0f}};
         drawRoundedRect(target, box, 16.0f, theme::BgSurface, theme::Sky, 1.6f);
         text_.draw(target,
-                   engine2P_.outcome() == GameOutcome::Timeout ? "Bạn đã hết thời gian!" : "Bạn đã va chạm!",
-                   {box.position.x + 220.0f, box.position.y + 32.0f}, 20, theme::RoseSoft, true, TextAlign::Center);
-        text_.draw(target, "Điểm hiện tại: " + std::to_string(engine2P_.score()),
-                   {box.position.x + 220.0f, box.position.y + 68.0f}, 16, theme::Gold, true, TextAlign::Center);
+                   engine2P_.outcome() == GameOutcome::Timeout ? tr("p2p.timeout") : tr("p2p.crashed"),
+                   {box.position.x + boxW * 0.5f, box.position.y + 32.0f}, 20, theme::RoseSoft, true, TextAlign::Center);
+        text_.draw(target, trFmt("p2p.cur_score", {std::to_string(engine2P_.score())}),
+                   {box.position.x + boxW * 0.5f, box.position.y + 68.0f}, 16, theme::Gold, true, TextAlign::Center);
 
-        if (drawButton(target, text_, {{box.position.x + 65.0f, box.position.y + 116.0f}, {310.0f, 50.0f}},
-                       "Quan sát đối phương", {ButtonStyle::Variant::Primary, IconType::Eye, true, 16},
+        float btnW = std::min(310.0f, boxW - 48.0f);
+        if (drawButton(target, text_, {{box.position.x + (boxW - btnW) * 0.5f, box.position.y + 116.0f}, {btnW, 50.0f}},
+                       tr("p2p.spectate"), {ButtonStyle::Variant::Primary, IconType::Eye, true, 16},
                        nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
             spectating2P_ = true;
         }
     }
 
-    // Case B: Match ended (someone won OR both died/timed out)
     if (someoneWon || bothFinished) {
         if (!match2PHistorySaved_) {
             match2PHistorySaved_ = true;
@@ -477,32 +471,32 @@ void App::renderGameplay2P(sf::RenderTarget& target, float dt) {
                 winScore = engine2P_.score();
                 loseName = snap.opponentName;
                 loseScore = oppScore;
-                p2pWinnerBanner_ = winName + " ĐÃ CHIẾN THẮNG! (Điểm tối đa: " + std::to_string(winScore) + ")";
+                p2pWinnerBanner_ = trFmt("p2p.won_max", {winName, std::to_string(winScore)});
             } else if (snap.remoteState.valid && snap.remoteState.outcome == GameOutcome::Won) {
                 winName = snap.opponentName;
                 winScore = oppScore;
                 loseName = snap.myName;
                 loseScore = engine2P_.score();
-                p2pWinnerBanner_ = winName + " ĐÃ CHIẾN THẮNG! (Điểm tối đa: " + std::to_string(winScore) + ")";
+                p2pWinnerBanner_ = trFmt("p2p.won_max", {winName, std::to_string(winScore)});
             } else if (engine2P_.score() > oppScore) {
                 winName = snap.myName;
                 winScore = engine2P_.score();
                 loseName = snap.opponentName;
                 loseScore = oppScore;
-                p2pWinnerBanner_ = winName + " - CHIẾN THẮNG (" + std::to_string(winScore) + " điểm)";
+                p2pWinnerBanner_ = trFmt("p2p.won", {winName, std::to_string(winScore)});
             } else if (oppScore > engine2P_.score()) {
                 winName = snap.opponentName;
                 winScore = oppScore;
                 loseName = snap.myName;
                 loseScore = engine2P_.score();
-                p2pWinnerBanner_ = winName + " - CHIẾN THẮNG (" + std::to_string(winScore) + " điểm)";
+                p2pWinnerBanner_ = trFmt("p2p.won", {winName, std::to_string(winScore)});
             } else {
-                winName = "Hòa";
-                p2pWinnerBanner_ = "HÒA NHAU (" + std::to_string(engine2P_.score()) + " điểm)";
+                winName = tr("p2p.tie_label");
+                p2pWinnerBanner_ = trFmt("p2p.tie", {std::to_string(engine2P_.score())});
                 loseName = snap.opponentName;
                 loseScore = oppScore;
             }
-            p2pLoserSummary_ = loseName + ": " + std::to_string(loseScore) + " điểm";
+            p2pLoserSummary_ = trFmt("p2p.loser_score", {loseName, std::to_string(loseScore)});
 
             OnlineMatchRecord rec;
             rec.timestamp = Leaderboard::currentIsoTimestamp();
@@ -515,24 +509,26 @@ void App::renderGameplay2P(sf::RenderTarget& target, float dt) {
             Leaderboard::appendOnlineMatch(opts_.dataDir + "/online_history.json", rec);
         }
 
-        sf::RectangleShape dim({theme::kWindowW, theme::kWindowH});
+        sf::RectangleShape dim({windowW_, windowH_});
         dim.setFillColor(sf::Color(5, 10, 20, 190));
         target.draw(dim);
 
-        sf::FloatRect box{{(theme::kWindowW - 620.0f) * 0.5f, 185.0f}, {620.0f, 300.0f}};
+        float boxW = std::min(620.0f, windowW_ - 40.0f);
+        sf::FloatRect box{{(windowW_ - boxW) * 0.5f, (windowH_ - 300.0f) * 0.5f}, {boxW, 300.0f}};
         drawRoundedRect(target, box, 18.0f, theme::BgSurface, theme::Emerald, 1.8f);
 
-        text_.draw(target, p2pWinnerBanner_, {box.position.x + 310.0f, box.position.y + 52.0f},
+        text_.draw(target, p2pWinnerBanner_, {box.position.x + boxW * 0.5f, box.position.y + 52.0f},
                    22, theme::EmeraldBright, true, TextAlign::Center);
 
-        // Smaller loser score badge below
-        sf::FloatRect loseBox{{box.position.x + 150.0f, box.position.y + 118.0f}, {320.0f, 44.0f}};
+        float loseW = std::min(320.0f, boxW - 60.0f);
+        sf::FloatRect loseBox{{box.position.x + (boxW - loseW) * 0.5f, box.position.y + 118.0f}, {loseW, 44.0f}};
         drawRoundedRect(target, loseBox, 10.0f, theme::BgInput, theme::BorderSubtle, 1.0f);
-        text_.draw(target, p2pLoserSummary_, {box.position.x + 310.0f, loseBox.position.y + 12.0f},
+        text_.draw(target, p2pLoserSummary_, {box.position.x + boxW * 0.5f, loseBox.position.y + 12.0f},
                    14, theme::TextSecondary, false, TextAlign::Center);
 
-        if (drawButton(target, text_, {{box.position.x + 190.0f, box.position.y + 210.0f}, {240.0f, 50.0f}},
-                       "Quay về", {ButtonStyle::Variant::Primary, IconType::Back, true, 16},
+        float btnW = std::min(240.0f, boxW - 60.0f);
+        if (drawButton(target, text_, {{box.position.x + (boxW - btnW) * 0.5f, box.position.y + 210.0f}, {btnW, 50.0f}},
+                       tr("p2p.return"), {ButtonStyle::Variant::Primary, IconType::Back, true, 16},
                        nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
             p2p_.requestReturnToLobby();
             lobbyDraftConfig_ = snap.lobbyConfig;

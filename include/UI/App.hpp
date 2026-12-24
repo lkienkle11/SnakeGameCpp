@@ -73,7 +73,10 @@ private:
     bool shouldShowLogo(Screen s) const;
 
     void processWindowEvents(sf::RenderWindow& window);
-    void processBridgeInputs();
+    void processBridgeInputs(sf::RenderWindow* window);
+    void handleResize(unsigned int w, unsigned int h);
+    sf::View computeUiView() const;
+    sf::Vector2f mapPixelToCurrentView(sf::Vector2i pixel) const;
     void handleKeyPressed(int sfmlKeyCode);
     void handleTextEntered(const std::string& utf8Char);
     void handleBackspace();
@@ -132,7 +135,10 @@ private:
     float animTime_ = 0.0f;
     int appliedFps_ = 30;
 
-    // Input state per frame
+    // Responsive window dimensions & input state
+    float windowW_ = 1120.0f;
+    float windowH_ = 700.0f;
+    sf::Vector2i rawMousePixel_{0, 0};
     sf::Vector2f mousePos_{0.0f, 0.0f};
     bool mouseDown_ = false;
     bool mousePressedEdge_ = false;
@@ -151,6 +157,7 @@ private:
     DropdownState fpsDrop_;
     DropdownState scorePosDrop_;
     DropdownState foodShapeDrop_;
+    DropdownState langDrop_;
     DropdownState colorDrops_[5];
     TextInputState colorHexInputs_[5];
     int activeKeybindTarget_ = -1; // -1 none, 0=left,1=right,2=up,3=down

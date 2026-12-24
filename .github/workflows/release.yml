@@ -1,0 +1,85 @@
+name: Build & Release v1.0.0 (Windows, Linux, macOS)
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure & Build Windows (Win7+ target)
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DUSE_BUNDLED_SFML_SRC=ON
+          cmake --build build -j 8
+          .\build\snake_unit_tests.exe
+          New-Item -ItemType Directory -Force -Path dist/win-pkg | Out-Null
+          Copy-Item build/SnakeGame.exe dist/win-pkg/SnakeGame.exe
+          Copy-Item -Recurse assets dist/win-pkg/assets
+          Compress-Archive -Path dist/win-pkg/* -DestinationPath dist/SnakeArena-1.0.0-win64-portable.zip -Force
+          Copy-Item build/SnakeGame.exe dist/SnakeArena-1.0.0-win64.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-dist
+          path: |
+            dist/SnakeArena-1.0.0-win64.exe
+            dist/SnakeArena-1.0.0-win64-portable.zip
+
+  build-linux:
+    runs-on: ubuntu-22.04
+    container:
+      image: ubuntu:20.04
+    steps:
+      - name: Install Ubuntu 20.04 build dependencies & CMake 3.31
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            build-essential ninja-build git dpkg-dev pkg-config curl ca-certificates \
+            libx11-dev libxrandr-dev libxcursor-dev libxi-dev \
+            libgl1-mesa-dev libudev-dev libasound2-dev libflac-dev \
+            libvorbis-dev libogg-dev libfreetype6-dev
+          curl -sSL https://github.com/Kitware/CMake/releases/download/v3.31.4/cmake-3.31.4-linux-x86_64.tar.gz | tar -xz -C /usr/local --strip-components=1
+      - uses: actions/checkout@v4
+      - name: Build & Package .deb (Ubuntu 20.04 compatible)
+        run: bash packaging/build_linux_deb.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-dist
+          path: dist/SnakeArena-1.0.0-linux-*.deb
+
+  build-macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build & Package .dmg (macOS 15)
+        run: bash packaging/build_macos_dmg.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-dist
+          path: dist/SnakeArena-1.0.0-macos15.dmg
+
+  release:
+    needs: [build-windows, build-linux, build-macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: all-artifacts
+      - name: Create GitHub Release v1.0.0
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          name: Snake Arena v1.0.0
+          draft: false
+          prerelease: false
+          files: |
+            all-artifacts/windows-dist/*
+            all-artifacts/linux-dist/*
+            all-artifacts/macos-dist/*

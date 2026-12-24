@@ -85,6 +85,15 @@ async function refreshFrame() {
     if (resp.ok) {
       const blob = await resp.blob();
       const bmp = await createImageBitmap(blob);
+      if (canvas.width !== bmp.width || canvas.height !== bmp.height) {
+        canvas.width = bmp.width;
+        canvas.height = bmp.height;
+        canvas.style.width = bmp.width + 'px';
+        canvas.style.height = bmp.height + 'px';
+        const stg = document.getElementById('stage');
+        stg.style.width = bmp.width + 'px';
+        stg.style.height = bmp.height + 'px';
+      }
       ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
       bmp.close();
     }
@@ -154,6 +163,9 @@ window.addEventListener('keydown', (ev) => {
 // Helper for UTF-8 direct text injection (e.g. Vietnamese / Japanese / Korean)
 window.sendUtf8Text = function(str) {
   sendInput({type: 'text', text: str});
+};
+window.resizeGameWindow = function(w, h) {
+  sendInput({type: 'resize', w: w, h: h});
 };
 </script>
 </body>
@@ -236,6 +248,10 @@ bool TestBridge::start(int port, int width, int height) {
             } else if (type == "text") {
                 ev.type = BridgeInputEvent::Type::TextUtf8;
                 ev.textUtf8 = j.value("text", "");
+            } else if (type == "resize") {
+                ev.type = BridgeInputEvent::Type::Resize;
+                ev.x = j.value("w", 1120);
+                ev.y = j.value("h", 700);
             }
             {
                 std::lock_guard<std::mutex> lk(impl_->inputMtx);

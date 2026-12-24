@@ -10,7 +10,7 @@
 namespace snake {
 
 struct BridgeInputEvent {
-    enum class Type { MouseMove, MouseDown, MouseUp, KeyPress, TextUtf8 };
+    enum class Type { MouseMove, MouseDown, MouseUp, KeyPress, TextUtf8, Resize };
     Type type = Type::MouseMove;
     int x = 0;
     int y = 0;

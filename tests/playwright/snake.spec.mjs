@@ -117,7 +117,38 @@ test.describe('Snake Arena C++ SFML 3 E2E Verification', () => {
       await sleep(200);
       saved = JSON.parse(fs.readFileSync(settingPath, 'utf8'));
       expect(saved.visual.targetFps).toBe(60);
-      await page.screenshot({ path: path.join(ARTIFACTS_DIR, '04-settings-visual.png') });
+
+      // Open Language dropdown (r4 at y=454..494, center x=750, y=474) -> pick English (2nd item at y=550)
+      await clickCanvas(page, 750, 474);
+      await clickCanvas(page, 750, 550);
+      await sleep(200);
+      saved = JSON.parse(fs.readFileSync(settingPath, 'utf8'));
+      expect(saved.language).toBe('en');
+      const enState = await getState(page);
+      expect(enState.language).toBe('en');
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, '04-settings-visual-en.png') });
+
+      // Test responsive resizing (small 800x520 and large 1440x900)
+      await page.setViewportSize({ width: 800, height: 520 });
+      await page.evaluate(() => window.resizeGameWindow(800, 520));
+      await sleep(250);
+      const smallSt = await getState(page);
+      expect(smallSt.windowW).toBe(800);
+      expect(smallSt.windowH).toBe(520);
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, '04b-responsive-small-800x520.png') });
+
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.evaluate(() => window.resizeGameWindow(1440, 900));
+      await sleep(250);
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, '04c-responsive-large-1440x900.png') });
+
+      // Restore 1120x700 and switch language back to Tiếng Việt (r4 at y=474 -> item 0 at y=518)
+      await page.setViewportSize({ width: 1120, height: 700 });
+      await page.evaluate(() => window.resizeGameWindow(1120, 700));
+      await sleep(250);
+      await clickCanvas(page, 750, 474);
+      await clickCanvas(page, 750, 518);
+      await sleep(200);
 
       // Switch to Tab 3 "Màu sắc" (x=660, y=213)
       await clickCanvas(page, 660, 213);
@@ -292,11 +323,10 @@ test.describe('Snake Arena C++ SFML 3 E2E Verification', () => {
       // Host opens Lobby Settings modal (x=880, y=94), picks Easy Snake speed (0.165s/step) & Large Map (32x24)
       await clickCanvas(pageHost, 880, 94);
       await sleep(150);
-      // Snake Easy button: modal top=80, dx=248, dw=624, Level Snake row dy+252 = 354, 3 opts (132px + 8px gap):
-      // Easy opt 0 starts at x = 248 + 624 - 3*140 + 8 = 460 -> center x=526, y=373
+      // Snake Easy: (526, 373); Map Size Large (row dy+306=408 -> y=427): (806, 427); Map Level Easy (row dy+360=462 -> y=481): (526, 481)
       await clickCanvas(pageHost, 526, 373);
-      // Map Size Large opt 2: row y=462 -> opt 2 center x=806, y=481
-      await clickCanvas(pageHost, 806, 481);
+      await clickCanvas(pageHost, 806, 427);
+      await clickCanvas(pageHost, 526, 481);
       // Save & Sync button: x=777, y=578
       await clickCanvas(pageHost, 777, 578);
       await sleep(250);
@@ -311,9 +341,14 @@ test.describe('Snake Arena C++ SFML 3 E2E Verification', () => {
       await pageHost.screenshot({ path: path.join(ARTIFACTS_DIR, '14-gameplay-2p.png') });
 
       // Guest steers Right (default) across Large 32-wide map (~24 steps * 165ms = ~4.0s alive!),
-      // while Host steers Up into top wall (12 steps * 165ms = ~2.0s) so Host crashes FIRST!
+      // while Host steers Up into top wall so Host crashes FIRST!
       await pageHost.keyboard.press('ArrowUp');
-      await sleep(2300);
+      for (let i = 0; i < 40; i++) {
+        const hst = await getState(pageHost);
+        if (hst.outcome !== 0) break;
+        await sleep(100);
+      }
+      await sleep(200);
       await pageHost.screenshot({ path: path.join(ARTIFACTS_DIR, '15-p2p-crash-spectate-prompt.png') });
 
       // Click "Quan sát đối phương" (x=560, y=376) on Host while Guest is still alive!

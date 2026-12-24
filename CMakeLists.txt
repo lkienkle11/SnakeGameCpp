@@ -5,10 +5,24 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-set(SFML_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/sfml/lib/cmake/SFML")
-find_package(SFML 3.1 COMPONENTS Graphics Window System Audio Network REQUIRED)
+option(USE_BUNDLED_SFML_SRC "Build SFML 3.1.0 directly from third_party/sfml-src" OFF)
+
+find_package(Threads REQUIRED)
+
+if(WIN32 AND NOT USE_BUNDLED_SFML_SRC AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/sfml/lib/cmake/SFML/SFMLConfig.cmake")
+    set(SFML_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/sfml/lib/cmake/SFML")
+    find_package(SFML 3.1 COMPONENTS Graphics Window System Audio Network REQUIRED)
+else()
+    # Cross-platform fallback (Linux Ubuntu 20.04+ / macOS 15 / fresh Windows)
+    set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+    set(SFML_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(SFML_BUILD_TEST_SUITE OFF CACHE BOOL "" FORCE)
+    set(SFML_BUILD_DOC OFF CACHE BOOL "" FORCE)
+    add_subdirectory(third_party/sfml-src EXCLUDE_FROM_ALL)
+endif()
 
 add_library(snake_core STATIC
+    src/Core/I18n.cpp
     src/Core/Types.cpp
     src/Core/Utf8Utils.cpp
     src/Core/Settings.cpp
@@ -33,11 +47,15 @@ target_link_libraries(snake_core PUBLIC
     SFML::System
     SFML::Audio
     SFML::Network
+    Threads::Threads
 )
 
 if(WIN32)
-    target_compile_definitions(snake_core PUBLIC _WIN32_WINNT=0x0A00 NOMINMAX WIN32_LEAN_AND_MEAN)
-    target_link_libraries(snake_core PUBLIC ws2_32 iphlpapi)
+    # Target Windows 7+ (0x0601) compatibility
+    target_compile_definitions(snake_core PUBLIC _WIN32_WINNT=0x0601 WINVER=0x0601 NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_link_libraries(snake_core PUBLIC ws2_32 iphlpapi shell32)
+elseif(UNIX AND NOT APPLE)
+    target_link_libraries(snake_core PUBLIC ${CMAKE_DL_LIBS})
 endif()
 
 add_executable(SnakeGame
@@ -53,16 +71,33 @@ add_executable(SnakeGame
 
 target_link_libraries(SnakeGame PRIVATE snake_core)
 
+if(APPLE)
+    set_target_properties(SnakeGame PROPERTIES
+        MACOSX_BUNDLE FALSE
+        INSTALL_RPATH "@executable_path/../Frameworks"
+    )
+elseif(UNIX)
+    set_target_properties(SnakeGame PROPERTIES
+        BUILD_RPATH "$ORIGIN"
+        INSTALL_RPATH "$ORIGIN"
+    )
+endif()
+
 add_executable(snake_unit_tests
     tests/unit_tests.cpp
 )
 target_include_directories(snake_unit_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/doctest")
 target_link_libraries(snake_unit_tests PRIVATE snake_core)
 
-# Copy SFML DLLs, MinGW runtime DLLs, and assets into build output directory
-file(GLOB SFML_DLLS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/sfml/bin/*.dll")
-file(GLOB RUNTIME_DLLS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/runtime_dlls/*.dll")
-add_custom_command(TARGET SnakeGame POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${SFML_DLLS} ${RUNTIME_DLLS} $<TARGET_FILE_DIR:SnakeGame>
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/assets" "$<TARGET_FILE_DIR:SnakeGame>/assets"
-)
+if(WIN32)
+    file(GLOB SFML_DLLS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/sfml/bin/*.dll")
+    file(GLOB RUNTIME_DLLS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/runtime_dlls/*.dll")
+    add_custom_command(TARGET SnakeGame POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${SFML_DLLS} ${RUNTIME_DLLS} $<TARGET_FILE_DIR:SnakeGame>
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/assets" "$<TARGET_FILE_DIR:SnakeGame>/assets"
+    )
+else()
+    add_custom_command(TARGET SnakeGame POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/assets" "$<TARGET_FILE_DIR:SnakeGame>/assets"
+    )
+endif()

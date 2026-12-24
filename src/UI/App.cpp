@@ -1,4 +1,5 @@
 #include "UI/App.hpp"
+#include "Core/I18n.hpp"
 #include "Core/Utf8Utils.hpp"
 #include "UI/LogoRenderer.hpp"
 #include "UI/Theme.hpp"
@@ -100,12 +101,49 @@ void App::switchScreen(Screen next) {
     fpsDrop_.open = false;
     scorePosDrop_.open = false;
     foodShapeDrop_.open = false;
+    langDrop_.open = false;
     for (auto& d : colorDrops_) d.open = false;
 }
 
+sf::View App::computeUiView() const {
+    if (screen_ == Screen::Gameplay1P || screen_ == Screen::Gameplay2P) {
+        return sf::View(sf::FloatRect({0.0f, 0.0f}, {windowW_, windowH_}));
+    }
+    float scale = std::min(windowW_ / theme::kWindowW, windowH_ / theme::kWindowH);
+    scale = std::max(0.35f, scale);
+    float viewW = windowW_ / scale;
+    float viewH = windowH_ / scale;
+    float left = (theme::kWindowW - viewW) * 0.5f;
+    float top = (theme::kWindowH - viewH) * 0.5f;
+    return sf::View(sf::FloatRect({left, top}, {viewW, viewH}));
+}
+
+sf::Vector2f App::mapPixelToCurrentView(sf::Vector2i pixel) const {
+    sf::View v = computeUiView();
+    float nx = static_cast<float>(pixel.x) / std::max(1.0f, windowW_);
+    float ny = static_cast<float>(pixel.y) / std::max(1.0f, windowH_);
+    return {
+        v.getCenter().x + (nx - 0.5f) * v.getSize().x,
+        v.getCenter().y + (ny - 0.5f) * v.getSize().y
+    };
+}
+
+void App::handleResize(unsigned int w, unsigned int h) {
+    windowW_ = static_cast<float>(std::max(640u, w));
+    windowH_ = static_cast<float>(std::max(460u, h));
+    if (bridge_.isRunning()) {
+        (void)bridgeTarget_.resize({static_cast<unsigned int>(windowW_), static_cast<unsigned int>(windowH_)});
+    }
+}
+
 int App::run() {
+    I18n::instance().init(opts_.assetsDir);
     settings_ = GameSettings::defaults();
     settings_.loadFromFile(opts_.dataDir + "/setting.json");
+    if (!I18n::instance().setLanguage(settings_.language)) {
+        settings_.language = "vi";
+        I18n::instance().setLanguage("vi");
+    }
 
     nameInput_.value = settings_.ingameName;
     customMinInput_.value = "02";
@@ -129,12 +167,14 @@ int App::run() {
         sound_.startMusic();
     }
 
-    const unsigned int W = static_cast<unsigned int>(theme::kWindowW);
-    const unsigned int H = static_cast<unsigned int>(theme::kWindowH);
+    windowW_ = theme::kWindowW;
+    windowH_ = theme::kWindowH;
+    const unsigned int W = static_cast<unsigned int>(windowW_);
+    const unsigned int H = static_cast<unsigned int>(windowH_);
 
     sf::RenderWindow window;
     if (!opts_.headless) {
-        window.create(sf::VideoMode({W, H}), "Snake Arena - SFML 3", sf::Style::Titlebar | sf::Style::Close);
+        window.create(sf::VideoMode({W, H}), "Snake Arena - SFML 3", sf::Style::Default);
         appliedFps_ = settings_.targetFps;
         window.setFramerateLimit(static_cast<unsigned int>(appliedFps_));
     }
@@ -153,8 +193,9 @@ int App::run() {
             processWindowEvents(window);
         }
         if (bridge_.isRunning()) {
-            processBridgeInputs();
+            processBridgeInputs(opts_.headless ? nullptr : &window);
         }
+        mousePos_ = mapPixelToCurrentView(rawMousePixel_);
 
         auto now = std::chrono::steady_clock::now();
         float dt = std::chrono::duration<float>(now - lastTime).count();
@@ -175,7 +216,9 @@ int App::run() {
             if (bridgePublishAccum_ >= 0.03f) {
                 bridgePublishAccum_ = 0.0f;
                 sf::Image img = bridgeTarget_.getTexture().copyToImage();
-                bridge_.publishFrameRGBA(img.getPixelsPtr(), static_cast<int>(W), static_cast<int>(H));
+                bridge_.publishFrameRGBA(img.getPixelsPtr(),
+                                         static_cast<int>(bridgeTarget_.getSize().x),
+                                         static_cast<int>(bridgeTarget_.getSize().y));
                 bridge_.publishStateJson(buildBridgeStateJson());
             }
 
@@ -184,7 +227,6 @@ int App::run() {
                 render(window, 0.0f);
                 window.display();
             } else {
-                // Pace loop cleanly at target FPS in headless mode
                 int targetMs = (settings_.targetFps == 60) ? 16 : 33;
                 std::this_thread::sleep_for(std::chrono::milliseconds(targetMs));
             }
@@ -205,17 +247,19 @@ void App::processWindowEvents(sf::RenderWindow& window) {
     while (const std::optional event = window.pollEvent()) {
         if (event->is<sf::Event::Closed>()) {
             window.close();
+        } else if (const auto* rs = event->getIf<sf::Event::Resized>()) {
+            handleResize(rs->size.x, rs->size.y);
         } else if (const auto* mm = event->getIf<sf::Event::MouseMoved>()) {
-            mousePos_ = {static_cast<float>(mm->position.x), static_cast<float>(mm->position.y)};
+            rawMousePixel_ = mm->position;
         } else if (const auto* mp = event->getIf<sf::Event::MouseButtonPressed>()) {
             if (mp->button == sf::Mouse::Button::Left) {
-                mousePos_ = {static_cast<float>(mp->position.x), static_cast<float>(mp->position.y)};
+                rawMousePixel_ = mp->position;
                 mouseDown_ = true;
                 mousePressedEdge_ = true;
             }
         } else if (const auto* mr = event->getIf<sf::Event::MouseButtonReleased>()) {
             if (mr->button == sf::Mouse::Button::Left) {
-                mousePos_ = {static_cast<float>(mr->position.x), static_cast<float>(mr->position.y)};
+                rawMousePixel_ = mr->position;
                 mouseDown_ = false;
             }
         } else if (const auto* kp = event->getIf<sf::Event::KeyPressed>()) {
@@ -231,20 +275,20 @@ void App::processWindowEvents(sf::RenderWindow& window) {
     }
 }
 
-void App::processBridgeInputs() {
+void App::processBridgeInputs(sf::RenderWindow* window) {
     auto events = bridge_.drainInputs();
     for (const auto& ev : events) {
         switch (ev.type) {
             case BridgeInputEvent::Type::MouseMove:
-                mousePos_ = {static_cast<float>(ev.x), static_cast<float>(ev.y)};
+                rawMousePixel_ = {ev.x, ev.y};
                 break;
             case BridgeInputEvent::Type::MouseDown:
-                mousePos_ = {static_cast<float>(ev.x), static_cast<float>(ev.y)};
+                rawMousePixel_ = {ev.x, ev.y};
                 mouseDown_ = true;
                 mousePressedEdge_ = true;
                 break;
             case BridgeInputEvent::Type::MouseUp:
-                mousePos_ = {static_cast<float>(ev.x), static_cast<float>(ev.y)};
+                rawMousePixel_ = {ev.x, ev.y};
                 mouseDown_ = false;
                 break;
             case BridgeInputEvent::Type::KeyPress: {
@@ -258,6 +302,12 @@ void App::processBridgeInputs() {
             }
             case BridgeInputEvent::Type::TextUtf8:
                 handleTextEntered(ev.textUtf8);
+                break;
+            case BridgeInputEvent::Type::Resize:
+                handleResize(static_cast<unsigned int>(ev.x), static_cast<unsigned int>(ev.y));
+                if (window) {
+                    window->setSize({static_cast<unsigned int>(windowW_), static_cast<unsigned int>(windowH_)});
+                }
                 break;
         }
     }
@@ -414,7 +464,7 @@ void App::update(float dt) {
             startMultiplayerMatch(snap.lobbyConfig);
         } else if (snap.peerLeft) {
             p2p_.consumePeerLeftFlag();
-            toastText_ = "Đối phương đã rời phòng";
+            toastText_ = tr("lobby.peer_left");
             toastTimer_ = 2.5f;
         } else if (snap.status == P2PStatus::Error) {
             multiError_ = snap.errorMessage;
@@ -434,17 +484,22 @@ void App::update(float dt) {
 void App::render(sf::RenderTarget& target, float dt) {
     btnCounter_ = 0;
 
-    // Subtle smooth vertical ambient backdrop gradient (zero hard seam)
-    sf::RectangleShape bg({theme::kWindowW, theme::kWindowH});
+    // Draw full-window seamless backdrop in pixel coordinates first
+    target.setView(sf::View(sf::FloatRect({0.0f, 0.0f}, {windowW_, windowH_})));
+    sf::RectangleShape bg({windowW_, windowH_});
     bg.setFillColor(theme::BgBase);
     target.draw(bg);
 
     sf::VertexArray topGlow(sf::PrimitiveType::TriangleStrip, 4);
     topGlow[0] = sf::Vertex{{0.0f, 0.0f}, sf::Color(16, 185, 129, 24)};
-    topGlow[1] = sf::Vertex{{theme::kWindowW, 0.0f}, sf::Color(16, 185, 129, 24)};
-    topGlow[2] = sf::Vertex{{0.0f, 320.0f}, sf::Color(16, 185, 129, 0)};
-    topGlow[3] = sf::Vertex{{theme::kWindowW, 320.0f}, sf::Color(16, 185, 129, 0)};
+    topGlow[1] = sf::Vertex{{windowW_, 0.0f}, sf::Color(16, 185, 129, 24)};
+    topGlow[2] = sf::Vertex{{0.0f, windowH_ * 0.46f}, sf::Color(16, 185, 129, 0)};
+    topGlow[3] = sf::Vertex{{windowW_, windowH_ * 0.46f}, sf::Color(16, 185, 129, 0)};
     target.draw(topGlow);
+
+    // Apply responsive view (1:1 dynamic for Gameplay, aspect-aware centered for UI panels)
+    sf::View activeView = computeUiView();
+    target.setView(activeView);
 
     if (shouldShowLogo(screen_)) {
         LogoRenderer::draw(target, text_, {theme::kWindowW * 0.5f, 22.0f}, animTime_, screenFade_);
@@ -484,6 +539,9 @@ std::string App::buildBridgeStateJson() const {
     auto snap = p2p_.snapshot();
     nlohmann::json j = {
         {"screen", screenNameStr(screen_)},
+        {"language", settings_.language},
+        {"windowW", static_cast<int>(windowW_)},
+        {"windowH", static_cast<int>(windowH_)},
         {"ingameName", settings_.ingameName},
         {"targetFps", settings_.targetFps},
         {"score", (screen_ == Screen::Gameplay2P) ? engine2P_.score() : engine1P_.score()},

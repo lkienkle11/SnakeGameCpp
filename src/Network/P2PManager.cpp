@@ -1,4 +1,5 @@
 #include "Network/P2PManager.hpp"
+#include "Core/I18n.hpp"
 #include "Core/Utf8Utils.hpp"
 #include <SFML/Network/IpAddress.hpp>
 #include <SFML/Network/UdpSocket.hpp>
@@ -120,7 +121,7 @@ bool P2PManager::createRoom(const std::string& myName, uint16_t preferredDiscove
 
     if (impl_->gameSock.bind(sf::Socket::AnyPort) != sf::Socket::Status::Done) {
         impl_->snap.status = P2PStatus::Error;
-        impl_->snap.errorMessage = "Không thể mở cổng mạng cục bộ";
+        impl_->snap.errorMessage = tr("err.p2p.socket");
         return false;
     }
     impl_->boundGamePort = impl_->gameSock.getLocalPort();
@@ -144,7 +145,7 @@ bool P2PManager::createRoom(const std::string& myName, uint16_t preferredDiscove
     if (!discBound) {
         impl_->gameSock.unbind();
         impl_->snap.status = P2PStatus::Error;
-        impl_->snap.errorMessage = "Không thể mở cổng tìm phòng LAN";
+        impl_->snap.errorMessage = tr("err.p2p.discovery");
         return false;
     }
 
@@ -168,7 +169,7 @@ bool P2PManager::joinRoom(const std::string& myName, const std::string& roomCode
     impl_->gameSock.setBlocking(false);
     if (impl_->gameSock.bind(sf::Socket::AnyPort) != sf::Socket::Status::Done) {
         impl_->snap.status = P2PStatus::Error;
-        impl_->snap.errorMessage = "Không thể mở cổng mạng cục bộ";
+        impl_->snap.errorMessage = tr("err.p2p.socket");
         return false;
     }
     impl_->boundGamePort = impl_->gameSock.getLocalPort();
@@ -373,7 +374,7 @@ void P2PManager::workerLoop() {
             if (impl_->snap.role == P2PRole::Guest && impl_->snap.status == P2PStatus::Searching) {
                 if (tNow - impl_->joinStartMs > 2800) {
                     impl_->snap.status = P2PStatus::Error;
-                    impl_->snap.errorMessage = "Không tìm thấy phòng (sai mã hoặc khác mạng LAN/WiFi)";
+                    impl_->snap.errorMessage = tr("err.p2p.not_found");
                 } else if (tNow - impl_->lastProbeMs >= 250) {
                     impl_->lastProbeMs = tNow;
                     nlohmann::json probe = {
@@ -412,12 +413,11 @@ void P2PManager::workerLoop() {
                             std::string reason = j.value("reason", "");
                             impl_->snap.status = P2PStatus::Error;
                             if (reason == "ROOM_FULL") {
-                                impl_->snap.errorMessage = "Phòng đã đầy (tối đa 2 người chơi)";
+                                impl_->snap.errorMessage = tr("err.p2p.full");
                             } else if (reason == "DUP_NAME") {
-                                impl_->snap.errorMessage =
-                                    "Tên ingame của đối phương trùng với bạn, vui lòng đổi tên trong cài đặt";
+                                impl_->snap.errorMessage = tr("err.p2p.dup_name");
                             } else {
-                                impl_->snap.errorMessage = "Không thể gia nhập phòng";
+                                impl_->snap.errorMessage = tr("err.p2p.generic");
                             }
                         } else if (type == "DISCOVER_ACK" && impl_->snap.role == P2PRole::Guest &&
                                    impl_->snap.status == P2PStatus::Searching) {
@@ -428,14 +428,12 @@ void P2PManager::workerLoop() {
 
                             if (areNamesEqualCaseSensitive(hostName, impl_->snap.myName)) {
                                 impl_->snap.status = P2PStatus::Error;
-                                impl_->snap.errorMessage =
-                                    "Tên ingame của đối phương trùng với bạn, vui lòng đổi tên trong cài đặt";
+                                impl_->snap.errorMessage = tr("err.p2p.dup_name");
                                 continue;
                             }
                             if (rtt > kMaxAllowedPingMs) {
                                 impl_->snap.status = P2PStatus::Error;
-                                impl_->snap.errorMessage =
-                                    "Kết nối mạng chập chờn (ping > 600ms), không vào được phòng";
+                                impl_->snap.errorMessage = tr("err.p2p.ping");
                                 continue;
                             }
 
@@ -513,7 +511,7 @@ void P2PManager::workerLoop() {
                                 impl_->snap.status = P2PStatus::Hosting;
                             } else {
                                 impl_->snap.status = P2PStatus::Error;
-                                impl_->snap.errorMessage = "Chủ phòng đã thoát";
+                                impl_->snap.errorMessage = tr("err.p2p.host_left");
                             }
                         } else if (type == "PING") {
                             impl_->lastPeerSeenMs = tNow;

@@ -20,6 +20,9 @@ struct KeyBinding {
 struct GameSettings {
     std::string ingameName; // Empty until user sets it (first launch or settings)
 
+    // Language ("vi" default, "en", or any added locale)
+    std::string language = "vi";
+
     // Audio volumes 0..100 (default 50)
     int musicVolume = 50;
     int moveVolume = 50;

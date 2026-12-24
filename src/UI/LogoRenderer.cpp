@@ -1,4 +1,5 @@
 #include "UI/LogoRenderer.hpp"
+#include "Core/I18n.hpp"
 #include "UI/Theme.hpp"
 #include <SFML/Graphics/CircleShape.hpp>
 #include <SFML/Graphics/RectangleShape.hpp>
@@ -67,7 +68,7 @@ void LogoRenderer::draw(sf::RenderTarget& target,
               true,
               TextAlign::Left);
     text.draw(target,
-              "CLASSIC 2D · SFML 3 EDITION",
+              tr("logo.subtitle"),
               {badgeCenter.x + 45.0f, centerTop.y + 47.0f + bob * 0.4f},
               12,
               sf::Color(16, 185, 129, static_cast<uint8_t>(220 * alphaScale)),

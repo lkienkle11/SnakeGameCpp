@@ -1,4 +1,5 @@
 #include "Core/Settings.hpp"
+#include "Core/I18n.hpp"
 #include "Core/Utf8Utils.hpp"
 #include <algorithm>
 #include <fstream>
@@ -7,16 +8,17 @@
 namespace snake {
 
 const std::vector<PresetColor>& GameSettings::getColorPresets() {
-    static const std::vector<PresetColor> presets = {
-        {"Xanh lá cây", {34, 197, 94, 255}},
-        {"Xanh dương", {59, 130, 246, 255}},
-        {"Đỏ", {239, 68, 68, 255}},
-        {"Tím", {168, 85, 247, 255}},
-        {"Vàng", {234, 179, 8, 255}},
-        {"Hồng", {236, 72, 153, 255}},
-        {"Xám đậm", {51, 65, 85, 255}},
-        {"Trắng", {248, 250, 252, 255}},
-        {"Đen", {15, 23, 42, 255}},
+    static std::vector<PresetColor> presets;
+    presets = {
+        {tr("color.green"), {34, 197, 94, 255}},
+        {tr("color.blue"), {59, 130, 246, 255}},
+        {tr("color.red"), {239, 68, 68, 255}},
+        {tr("color.purple"), {168, 85, 247, 255}},
+        {tr("color.yellow"), {234, 179, 8, 255}},
+        {tr("color.pink"), {236, 72, 153, 255}},
+        {tr("color.darkgray"), {51, 65, 85, 255}},
+        {tr("color.white"), {248, 250, 252, 255}},
+        {tr("color.black"), {15, 23, 42, 255}},
     };
     return presets;
 }
@@ -36,6 +38,10 @@ bool GameSettings::loadFromFile(const std::string& path) {
         nlohmann::json j;
         in >> j;
 
+        if (j.contains("language") && j["language"].is_string()) {
+            language = j["language"].get<std::string>();
+            if (language.empty()) language = "vi";
+        }
         if (j.contains("ingameName") && j["ingameName"].is_string()) {
             std::string candidate = j["ingameName"].get<std::string>();
             if (validateIngameName(candidate).valid) {
@@ -107,6 +113,7 @@ bool GameSettings::loadFromFile(const std::string& path) {
 
 bool GameSettings::saveToFile(const std::string& path) const {
     nlohmann::json j;
+    j["language"] = language.empty() ? "vi" : language;
     // Never persist an invalid ingameName
     if (!ingameName.empty() && validateIngameName(ingameName).valid) {
         j["ingameName"] = ingameName;
