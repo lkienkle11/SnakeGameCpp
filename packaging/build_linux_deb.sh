@@ -53,7 +53,7 @@ EOF
 ARCH="$(dpkg --print-architecture)"
 cat > "${PKG_DIR}/DEBIAN/control" <<EOF
 Package: snake-arena
-Version: 1.2.0
+Version: 1.3.0
 Section: games
 Priority: optional
 Architecture: ${ARCH}
@@ -64,6 +64,6 @@ Description: Snake Arena 2D C++ SFML 3 Game with LAN P2P Multiplayer
  Hamiltonian-safe obstacle generation, and serverless P2P LAN multiplayer.
 EOF
 
-OUT_DEB="${DIST_DIR}/SnakeArena-1.2.0-linux-${ARCH}.deb"
+OUT_DEB="${DIST_DIR}/SnakeArena-1.3.0-linux-${ARCH}.deb"
 dpkg-deb --build --root-owner-group "${PKG_DIR}" "${OUT_DEB}"
 echo "Built Debian package: ${OUT_DEB}"

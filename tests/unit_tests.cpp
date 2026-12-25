@@ -374,31 +374,51 @@ TEST_CASE("VersionInfo parses semver, loads vi/en history, and async UpdateCheck
 
     auto viEntries = loadVersionHistory("assets", "vi");
     auto enEntries = loadVersionHistory("assets", "en");
-    REQUIRE(viEntries.size() >= 3);
-    REQUIRE(enEntries.size() >= 3);
-    CHECK(viEntries[0].version == "1.2.0");
+    REQUIRE(viEntries.size() >= 4);
+    REQUIRE(enEntries.size() >= 4);
+    CHECK(viEntries[0].version == "1.3.0");
     CHECK(viEntries[0].title != enEntries[0].title);
 
     auto relNew = parseGitHubReleaseJson(
         R"({"tag_name":"v1.5.0","name":"Snake Arena v1.5.0","body":"Big update","html_url":"https://example.com/v1.5.0"})",
-        "1.1.0");
+        "1.3.0");
     CHECK(relNew.checked);
     CHECK_FALSE(relNew.fetchError);
     CHECK(relNew.updateAvailable);
     CHECK(relNew.latestVersion == "v1.5.0");
 
-    auto relSame = parseGitHubReleaseJson(R"({"tag_name":"v1.1.0"})", "1.1.0");
+    // Regression: GitHub API returns "body": null and "name": null when release notes are omitted!
+    auto relNullBody = parseGitHubReleaseJson(
+        R"({"tag_name":"v1.4.0","name":null,"body":null,"html_url":"https://github.com/lkienkle11/SnakeGameCpp/releases/tag/v1.4.0"})",
+        "1.3.0");
+    CHECK(relNullBody.checked);
+    CHECK_FALSE(relNullBody.fetchError);
+    CHECK(relNullBody.updateAvailable);
+    CHECK(relNullBody.latestVersion == "v1.4.0");
+    CHECK(relNullBody.releaseName == "v1.4.0");
+    CHECK(relNullBody.releaseNotes.empty());
+
+    auto relRedir = parseReleaseRedirectUrl(
+        "https://github.com/lkienkle11/SnakeGameCpp/releases/tag/v1.6.2",
+        "1.3.0");
+    CHECK(relRedir.checked);
+    CHECK_FALSE(relRedir.fetchError);
+    CHECK(relRedir.updateAvailable);
+    CHECK(relRedir.latestVersion == "v1.6.2");
+
+    auto relSame = parseGitHubReleaseJson(R"({"tag_name":"v1.3.0","body":null})", "1.3.0");
     CHECK(relSame.checked);
+    CHECK_FALSE(relSame.fetchError);
     CHECK_FALSE(relSame.updateAvailable);
 
-    auto tagsRes = parseGitLsRemoteTags("aaa\trefs/tags/v1.0.0\nbbb\trefs/tags/v2.0.1\n", "1.1.0");
+    auto tagsRes = parseGitLsRemoteTags("aaa\trefs/tags/v1.0.0\nbbb\trefs/tags/v2.0.1\n", "1.3.0");
     CHECK(tagsRes.updateAvailable);
     CHECK(tagsRes.latestVersion == "v2.0.1");
 
-    // Test async UpdateChecker against local httplib server
+    // Test async UpdateChecker against local httplib server (with null body like real GitHub Releases)
     httplib::Server srv;
     srv.Get("/latest", [](const httplib::Request&, httplib::Response& res) {
-        res.set_content(R"({"tag_name":"v9.9.9","name":"Snake 9.9.9","body":"Test notes","html_url":"https://example.com/9"})",
+        res.set_content(R"({"tag_name":"v9.9.9","name":null,"body":null,"html_url":"https://example.com/9"})",
                         "application/json");
     });
     int port = srv.bind_to_any_port("127.0.0.1");
@@ -406,7 +426,7 @@ TEST_CASE("VersionInfo parses semver, loads vi/en history, and async UpdateCheck
     std::thread srvThread([&]() { srv.listen_after_bind(); });
 
     UpdateChecker checker;
-    checker.startCheckAsync("http://127.0.0.1:" + std::to_string(port) + "/latest", "1.1.0");
+    checker.startCheckAsync("http://127.0.0.1:" + std::to_string(port) + "/latest", "1.3.0");
     for (int i = 0; i < 40; ++i) {
         auto snap = checker.snapshot();
         if (snap.checked && !snap.checking) break;

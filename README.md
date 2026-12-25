@@ -1,4 +1,4 @@
-# Snake Arena (`v1.2.0`)
+# Snake Arena (`v1.3.0`)
 
 Modern cross-platform 2D Snake game written in **C++17** with **SFML 3.1.0**, created by **Lê Kiên** (`https://github.com/lkienkle11/SnakeGameCpp`).
 
@@ -43,19 +43,19 @@ Features smooth 30/60 FPS rendering, Vietnamese & English localization (`vi` def
 
 ---
 
-## Download & Run Prebuilt Releases (`v1.2.0`)
+## Download & Run Prebuilt Releases (`v1.3.0`)
 
 Prebuilt binaries and installers for all three platforms are published automatically on [GitHub Releases](https://github.com/lkienkle11/SnakeGameCpp/releases/latest).
 
 ### Windows (Windows 7 SP1 / 10 / 11 — x64)
-1. **Installer (Recommended)**: Download **`SnakeArena-1.2.0-win64-setup.exe`** and run the Setup Wizard (creates Start Menu & optional Desktop shortcuts, configures Windows Firewall UDP rules for LAN P2P when installed as administrator, and provides an uninstaller).
-2. **Portable**: Alternatively, download **`SnakeArena-1.2.0-win64-portable.zip`**, extract into any folder, and run `SnakeGame.exe` (keep `assets/` next to `SnakeGame.exe`).
+1. **Installer (Recommended)**: Download **`SnakeArena-1.3.0-win64-setup.exe`** and run the Setup Wizard (creates Start Menu & optional Desktop shortcuts, configures Windows Firewall UDP rules for LAN P2P when installed as administrator, and provides an uninstaller).
+2. **Portable**: Alternatively, download **`SnakeArena-1.3.0-win64-portable.zip`**, extract into any folder, and run `SnakeGame.exe` (keep `assets/` next to `SnakeGame.exe`).
 3. **Firewall / LAN P2P**: Allow `SnakeGame.exe` on **Private/Public networks** if Windows Defender Firewall prompts so UDP LAN discovery (`54000+` & multicast `239.255.77.88`) works across devices.
 4. **Saved Data**: Stored alongside the executable (or `--data-dir <path>`) in `setting.json`, `scores_1p.json`, and `online_history.json`.
 
 ### macOS (Intel & Apple Silicon via Rosetta 2)
-1. **Installer Wizard (`.pkg`)**: Download **`SnakeArena-1.2.0-macos-x86_64.pkg`** and double-click to install **Snake Arena.app** directly into `/Applications`.
-2. **Disk Image (`.dmg`)**: Alternatively, download **`SnakeArena-1.2.0-macos-x86_64.dmg`**, open it, and drag **Snake Arena.app** onto the **Applications** shortcut inside the window.
+1. **Installer Wizard (`.pkg`)**: Download **`SnakeArena-1.3.0-macos-x86_64.pkg`** and double-click to install **Snake Arena.app** directly into `/Applications`.
+2. **Disk Image (`.dmg`)**: Alternatively, download **`SnakeArena-1.3.0-macos-x86_64.dmg`**, open it, and drag **Snake Arena.app** onto the **Applications** shortcut inside the window.
 3. **First Launch (Unsigned Open-Source Build)**: If macOS Gatekeeper warns that the app is from an unidentified developer:
    - Right-click **Snake Arena.app** → **Open** (or **System Settings → Privacy & Security → Open Anyway**), **or** run in Terminal:
      ```bash
@@ -64,7 +64,7 @@ Prebuilt binaries and installers for all three platforms are published automatic
 4. **Saved Data**: Automatically stored in `~/Library/Application Support/SnakeArena/` (`setting.json`, `scores_1p.json`, `online_history.json`).
 
 ### Linux (Ubuntu 20.04+ / Debian — `amd64` `.deb`)
-1. Download **`SnakeArena-1.2.0-linux-amd64.deb`**.
+1. Download **`SnakeArena-1.3.0-linux-amd64.deb`**.
 2. Install via `apt` (automatically resolves runtime X11/GL/ALSA/udev libraries):
    ```bash
    sudo apt update
@@ -141,6 +141,7 @@ bash packaging/build_linux_deb.sh
 ---
 
 ## Version History
+- **`v1.3.0`** (`2026-12-25`): Fixed cross-OS update checking (`"body": null` JSON handling + `/releases/latest` redirect & git tag fallbacks), ensured automatic Update Available dialog shows immediately upon entering the game across menu screens, and added full GitHub Actions CI test pipeline (`ci.yml`: unit tests, 2-process P2P tests, Playwright E2E, `.deb` verification).
 - **`v1.2.0`** (`2026-12-25`): Fixed cross-OS LAN P2P discovery across Windows Public Wi-Fi, macOS, and Linux via active Host multicast (`239.255.77.88`) + broadcast beaconing, UDP hole punching, 10s search timeout, physical-first LAN IP display (filtering `169.254.x.x` and deprioritizing virtual WSL/VMware NICs), macOS `NSLocalNetworkUsageDescription`, Windows Setup Firewall rules, and cleaned window title (`Snake Arena`) + 2P lobby cards.
 - **`v1.1.0`** (`2026-12-25`): Added scrollable multi-language **Version History** modal, background non-blocking GitHub **Update Checker** + startup prompt, separated 1P/2P HUD & Ping cleanly outside the game board, removed redundant Settings autosave label, added app icons, dedicated 3-OS installers (`setup.exe`, `.pkg`/`.dmg`, `.deb`), and expanded Windows/macOS/Linux `README.md`.
 - **`v1.0.0`** (`2026-12-25`): Initial cross-platform release with C++17 + SFML 3.1.0, Hamiltonian-safe obstacles, 1P & serverless P2P 2P modes, i18n (`vi`/`en`), UTF-8 input editing (`Ctrl+A/C/V/X` & selection), first-launch name prompt, and automated `.exe`/`.deb`/`.dmg` CI releases.

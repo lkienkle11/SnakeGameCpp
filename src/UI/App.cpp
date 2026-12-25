@@ -519,10 +519,10 @@ void App::update(float dt) {
         }
     }
 
-    // Surface background update check results cleanly
+    // Surface background update check results cleanly as soon as the user is in menus
     auto upd = updateChecker_.snapshot();
     if (!startupUpdatePrompted_ && upd.checked && !upd.checking && upd.updateAvailable &&
-        (screen_ == Screen::MainMenu || screen_ == Screen::ModeSelect)) {
+        screen_ != Screen::EnterName && screen_ != Screen::Gameplay1P && screen_ != Screen::Gameplay2P) {
         startupUpdatePrompted_ = true;
         showUpdateModal_ = true;
     }

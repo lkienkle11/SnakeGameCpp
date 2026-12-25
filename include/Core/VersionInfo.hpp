@@ -9,7 +9,7 @@
 namespace snake {
 
 #ifndef SNAKE_APP_VERSION
-#define SNAKE_APP_VERSION "1.2.0"
+#define SNAKE_APP_VERSION "1.3.0"
 #endif
 
 constexpr const char* kAppVersion = SNAKE_APP_VERSION;
@@ -54,6 +54,10 @@ struct UpdateCheckResult {
 // Parses a GitHub `/releases/latest` JSON payload against `currentVersion`.
 UpdateCheckResult parseGitHubReleaseJson(const std::string& jsonStr,
                                          const std::string& currentVersion = kAppVersion);
+
+// Parses a redirected `/releases/tag/vX.Y.Z` URL when GitHub API JSON is rate-limited.
+UpdateCheckResult parseReleaseRedirectUrl(const std::string& redirectUrl,
+                                          const std::string& currentVersion = kAppVersion);
 
 // Parses `git ls-remote --tags --refs` output to find highest semver tag against `currentVersion`.
 UpdateCheckResult parseGitLsRemoteTags(const std::string& lsRemoteOut,

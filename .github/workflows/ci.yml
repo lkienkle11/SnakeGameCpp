@@ -1,0 +1,91 @@
+name: CI Verification (Unit, P2P & Playwright E2E)
+
+on:
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  test-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Configure & Build Windows
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DUSE_BUNDLED_SFML_SRC=ON -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+          cmake --build build -j 8
+          Copy-Item -Recurse -Force assets build/assets
+      - name: Run C++ Unit Tests
+        shell: pwsh
+        run: .\build\snake_unit_tests.exe
+      - name: Run Live 2-Process P2P Loopback Test
+        shell: pwsh
+        run: |
+          $pHost = Start-Process -FilePath ".\build\p2p_cross_peer.exe" -ArgumentList @("host","CiWinHost","54005") -RedirectStandardOutput "host.log" -PassThru -NoNewWindow
+          $code = ""
+          for ($i=0; $i -lt 40; $i++) {
+            Start-Sleep -Milliseconds 150
+            if (Test-Path "host.log") {
+              $txt = Get-Content "host.log" -Raw
+              if ($txt -match "ROOM_CODE=(\d{6})") { $code = $matches[1]; break }
+            }
+          }
+          if (-not $code) { throw "Host did not emit ROOM_CODE" }
+          .\build\p2p_cross_peer.exe guest CiWinGuest 54005 $code 127.0.0.1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $pHost.WaitForExit(10000) | Out-Null
+          if ($pHost.ExitCode -ne 0) { exit $pHost.ExitCode }
+          Get-Content "host.log"
+      - name: Install Playwright & Run E2E UI Tests
+        shell: pwsh
+        run: |
+          npm ci
+          npx playwright install chromium
+          npx playwright test --config=tests/playwright/playwright.config.mjs
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: ci-playwright-artifacts
+          path: tests/playwright/artifacts
+
+  test-linux:
+    runs-on: ubuntu-22.04
+    container:
+      image: ubuntu:20.04
+    env:
+      CC: gcc-10
+      CXX: g++-10
+    steps:
+      - name: Install Ubuntu 20.04 build dependencies & CMake 3.31
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            build-essential g++-10 ninja-build git dpkg-dev pkg-config curl ca-certificates \
+            libx11-dev libxrandr-dev libxcursor-dev libxi-dev \
+            libgl1-mesa-dev libudev-dev libasound2-dev
+          curl -sSL https://github.com/Kitware/CMake/releases/download/v3.31.4/cmake-3.31.4-linux-x86_64.tar.gz | tar -xz -C /usr/local --strip-components=1
+      - uses: actions/checkout@v4
+      - name: Build, Run Unit Tests & Package .deb
+        run: bash packaging/build_linux_deb.sh
+      - name: Run Live 2-Process Linux P2P Test & Verify .deb Install
+        run: |
+          .tmp/linux-build/p2p_cross_peer host CiLinuxHost 54006 > linux_host.log 2>&1 &
+          H_PID=$!
+          CODE=""
+          for i in $(seq 1 40); do
+            sleep 0.15
+            CODE=$(grep -oE 'ROOM_CODE=[0-9]{6}' linux_host.log | cut -d= -f2 || true)
+            [ -n "$CODE" ] && break
+          done
+          test -n "$CODE"
+          .tmp/linux-build/p2p_cross_peer guest CiLinuxGuest 54006 "$CODE" 127.0.0.1
+          wait "$H_PID"
+          cat linux_host.log
+          dpkg-deb -I dist/SnakeArena-*-linux-*.deb
+          apt-get install -y ./dist/SnakeArena-*-linux-*.deb
+          which snake-arena
