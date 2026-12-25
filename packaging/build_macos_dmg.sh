@@ -12,7 +12,7 @@ rm -rf "${APP_DIR}"
 cmake -S "${ROOT_DIR}" -B "${BUILD_DIR}" \
   -DCMAKE_BUILD_TYPE=Release \
   -DUSE_BUNDLED_SFML_SRC=ON \
-  -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+  -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
 cmake --build "${BUILD_DIR}" -j"$(sysctl -n hw.ncpu)"
 
 "${BUILD_DIR}/snake_unit_tests"
@@ -58,7 +58,7 @@ cat > "${APP_DIR}/Contents/Info.plist" <<'EOF'
 </plist>
 EOF
 
-OUT_DMG="${DIST_DIR}/SnakeArena-1.0.0-macos15.dmg"
+OUT_DMG="${DIST_DIR}/SnakeArena-1.0.0-macos-arm64.dmg"
 rm -f "${OUT_DMG}"
 hdiutil create -volname "Snake Arena 1.0.0" -srcfolder "${APP_DIR}" -ov -format UDZO "${OUT_DMG}"
 echo "Built macOS DMG: ${OUT_DMG}"
