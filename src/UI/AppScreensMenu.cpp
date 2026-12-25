@@ -886,9 +886,13 @@ void App::renderMultiJoinCode(sf::RenderTarget& target, float dt) {
                   tr("multi.join_ip_placeholder"), mousePos_, mousePressedEdge_, mouseDown_, dt, false);
 
     if (searching) {
-        text_.draw(target, tr("multi.searching"), {x, card.position.y + 208.0f}, 14, theme::Sky, true);
+        int secElapsed = (snap.searchElapsedMs + 999) / 1000;
+        int secTotal = std::max(1, snap.searchTimeoutMs / 1000);
+        text_.draw(target, trFmt("multi.searching_time", {std::to_string(secElapsed), std::to_string(secTotal)}),
+                   {x, card.position.y + 206.0f}, 14, theme::Sky, true);
     } else if (!multiError_.empty()) {
-        text_.draw(target, multiError_, {x, card.position.y + 208.0f}, 13, theme::Rose, false);
+        text_.draw(target, multiError_, {x, card.position.y + 202.0f}, 13, theme::Rose, false);
+        text_.draw(target, tr("multi.firewall_hint"), {x, card.position.y + 224.0f}, 11, theme::TextMuted, false);
     }
 
     if (drawButton(target, text_, {{x, card.position.y + 258.0f}, {150.0f, 46.0f}}, tr("common.back"),
@@ -921,6 +925,10 @@ void App::renderMultiLobby(sf::RenderTarget& target, float dt) {
     if (!snap.localIpSummary.empty()) {
         text_.draw(target, trFmt("lobby.lan_ip", {snap.localIpSummary}), {x, y + 66.0f}, 13, theme::TextSecondary, false);
     }
+    if (snap.role == P2PRole::Host && !snap.opponentConnected && p2p_.hostDiscoveryPort() != 0) {
+        text_.draw(target, trFmt("lobby.broadcasting", {std::to_string(p2p_.hostDiscoveryPort())}),
+                   {x, y + 88.0f}, 12, theme::EmeraldBright, false);
+    }
 
     float topBtnW = 160.0f;
     float topBtnX = x + innerW - topBtnW;
@@ -947,8 +955,7 @@ void App::renderMultiLobby(sf::RenderTarget& target, float dt) {
 
     sf::FloatRect myCard{{x, pCardY}, {pCardW, 130.0f}};
     drawRoundedRect(target, myCard, 14.0f, theme::BgInput, theme::Emerald, 1.4f);
-    std::string myRoleTitle = (snap.role == P2PRole::Host ? tr("lobby.you_host") : tr("lobby.you")) +
-                              (snap.myPlatform.empty() ? "" : (" · " + snap.myPlatform));
+    std::string myRoleTitle = (snap.role == P2PRole::Host ? tr("lobby.you_host") : tr("lobby.you"));
     text_.draw(target, myRoleTitle,
                {myCard.position.x + 18.0f, myCard.position.y + 16.0f}, 12, theme::EmeraldBright, true);
     text_.draw(target, snap.myName, {myCard.position.x + 18.0f, myCard.position.y + 44.0f}, 20, theme::TextPrimary, true);
@@ -958,10 +965,7 @@ void App::renderMultiLobby(sf::RenderTarget& target, float dt) {
     sf::FloatRect oppCard{{x + pCardW + 24.0f, pCardY}, {pCardW, 130.0f}};
     drawRoundedRect(target, oppCard, 14.0f, theme::BgInput,
                     snap.opponentConnected ? theme::Sky : theme::BorderSubtle, 1.4f);
-    std::string oppRoleTitle = (snap.role == P2PRole::Host ? tr("lobby.opponent") : tr("lobby.host")) +
-                               (snap.opponentConnected && !snap.opponentPlatform.empty()
-                                    ? (" · " + snap.opponentPlatform)
-                                    : "");
+    std::string oppRoleTitle = (snap.role == P2PRole::Host ? tr("lobby.opponent") : tr("lobby.host"));
     text_.draw(target, oppRoleTitle,
                {oppCard.position.x + 18.0f, oppCard.position.y + 16.0f}, 12, theme::Sky, true);
     text_.draw(target, snap.opponentConnected ? snap.opponentName : tr("lobby.waiting"),

@@ -1,6 +1,30 @@
 {
   "versions": [
     {
+      "version": "1.2.0",
+      "date": "2026-12-25",
+      "titles": {
+        "vi": "v1.2.0 — Sửa P2P LAN đa HĐH (Windows/macOS/Linux) & Tối giản tiêu đề",
+        "en": "v1.2.0 — Cross-OS LAN P2P Fix & Clean Title"
+      },
+      "notes": {
+        "vi": [
+          "Chủ phòng chủ động phát beacon multicast 239.255.77.88 + broadcast kết hợp UDP hole punching xuyên Windows Public Wi-Fi, macOS và Linux.",
+          "Lọc bỏ IP link-local (169.254.x.x), ưu tiên IP Wi-Fi/Ethernet thật lên đầu thay vì card ảo WSL/VMware.",
+          "Tăng timeout tìm phòng LAN lên 10 giây (kèm bộ đếm trực tiếp & trạng thái cổng phát) để kịp bấm Cho phép Firewall.",
+          "Thêm NSLocalNetworkUsageDescription cho macOS và cấu hình rule Firewall tự động trong bộ cài đặt Windows.",
+          "Rút gọn tiêu đề cửa sổ thành Snake Arena và bỏ nhãn hệ điều hành ở sảnh chờ 2 người."
+        ],
+        "en": [
+          "Added active Host multicast (239.255.77.88) + broadcast beaconing with UDP hole punching across Windows Public Wi-Fi, macOS, and Linux.",
+          "Filtered out 169.254.x.x APIPA links and prioritized physical Wi-Fi/Ethernet IPs ahead of virtual WSL/VMware adapters.",
+          "Extended LAN room discovery timeout to 10s with live progress counter and Host broadcast port indicator.",
+          "Added NSLocalNetworkUsageDescription to macOS bundle and automatic Windows Firewall rules in Windows Setup Installer.",
+          "Simplified window title to Snake Arena and removed OS platform suffixes in the 2P lobby."
+        ]
+      }
+    },
+    {
       "version": "1.1.0",
       "date": "2026-12-25",
       "titles": {
