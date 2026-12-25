@@ -78,6 +78,24 @@ const ctx = canvas.getContext('2d');
 const stateEl = document.getElementById('state-debug');
 let busy = false;
 
+let logicalW = 1120;
+let logicalH = 700;
+
+function syncStageSize(w, h) {
+  if (!w || !h) return;
+  if (logicalW !== w || logicalH !== h || canvas.width !== w || canvas.height !== h) {
+    logicalW = w;
+    logicalH = h;
+    canvas.width = w;
+    canvas.height = h;
+    canvas.style.width = w + 'px';
+    canvas.style.height = h + 'px';
+    const stg = document.getElementById('stage');
+    stg.style.width = w + 'px';
+    stg.style.height = h + 'px';
+  }
+}
+
 async function refreshFrame() {
   if (busy) return;
   busy = true;
@@ -86,15 +104,6 @@ async function refreshFrame() {
     if (resp.ok) {
       const blob = await resp.blob();
       const bmp = await createImageBitmap(blob);
-      if (canvas.width !== bmp.width || canvas.height !== bmp.height) {
-        canvas.width = bmp.width;
-        canvas.height = bmp.height;
-        canvas.style.width = bmp.width + 'px';
-        canvas.style.height = bmp.height + 'px';
-        const stg = document.getElementById('stage');
-        stg.style.width = bmp.width + 'px';
-        stg.style.height = bmp.height + 'px';
-      }
       ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
       bmp.close();
     }
@@ -113,6 +122,9 @@ async function refreshState() {
         stateEl.dataset.screen = obj.screen || '';
         stateEl.dataset.score = String(obj.score ?? 0);
         stateEl.dataset.outcome = obj.outcome || '';
+        if (obj.windowW && obj.windowH) {
+          syncStageSize(obj.windowW, obj.windowH);
+        }
       } catch (_) {}
     }
   } catch (e) {}
@@ -132,8 +144,8 @@ function sendInput(payload) {
 function relCoords(ev) {
   const rect = canvas.getBoundingClientRect();
   return {
-    x: Math.round((ev.clientX - rect.left) * (canvas.width / rect.width)),
-    y: Math.round((ev.clientY - rect.top) * (canvas.height / rect.height))
+    x: Math.round((ev.clientX - rect.left) * (logicalW / Math.max(1, rect.width))),
+    y: Math.round((ev.clientY - rect.top) * (logicalH / Math.max(1, rect.height)))
   };
 }
 
@@ -172,6 +184,7 @@ window.sendUtf8Text = function(str) {
   sendInput({type: 'text', text: str});
 };
 window.resizeGameWindow = function(w, h) {
+  syncStageSize(w, h);
   sendInput({type: 'resize', w: w, h: h});
 };
 </script>

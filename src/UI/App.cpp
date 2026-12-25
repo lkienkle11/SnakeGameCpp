@@ -128,11 +128,27 @@ sf::Vector2f App::mapPixelToCurrentView(sf::Vector2i pixel) const {
     };
 }
 
+static sf::Vector2u clampBridgeTargetSize(unsigned int w, unsigned int h) {
+    unsigned int maxTex = sf::Texture::getMaximumSize();
+    if (maxTex < 256u) maxTex = 1024u;
+    unsigned int tw = std::max(1u, w);
+    unsigned int th = std::max(1u, h);
+    if (tw > maxTex || th > maxTex) {
+        double scale = static_cast<double>(maxTex) / static_cast<double>(std::max(tw, th));
+        tw = std::max(1u, static_cast<unsigned int>(tw * scale));
+        th = std::max(1u, static_cast<unsigned int>(th * scale));
+    }
+    return {tw, th};
+}
+
 void App::handleResize(unsigned int w, unsigned int h) {
     windowW_ = static_cast<float>(std::max(640u, w));
     windowH_ = static_cast<float>(std::max(460u, h));
     if (bridge_.isRunning()) {
-        (void)bridgeTarget_.resize({static_cast<unsigned int>(windowW_), static_cast<unsigned int>(windowH_)});
+        auto sz = clampBridgeTargetSize(static_cast<unsigned int>(windowW_), static_cast<unsigned int>(windowH_));
+        if (!bridgeTarget_.resize(sz) && (sz.x > 800u || sz.y > 520u)) {
+            (void)bridgeTarget_.resize({std::min(sz.x, 800u), std::min(sz.y, 520u)});
+        }
     }
 }
 
@@ -223,7 +239,10 @@ int App::run() {
     updateChecker_.startCheckAsync(opts_.updateUrl);
 
     if (opts_.testBridgePort > 0) {
-        (void)bridgeTarget_.resize({W, H});
+        auto sz = clampBridgeTargetSize(W, H);
+        if (!bridgeTarget_.resize(sz) && (sz.x > 800u || sz.y > 520u)) {
+            (void)bridgeTarget_.resize({std::min(sz.x, 800u), std::min(sz.y, 520u)});
+        }
         bridge_.start(opts_.testBridgePort, static_cast<int>(W), static_cast<int>(H));
     }
 
