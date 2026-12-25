@@ -199,6 +199,10 @@ int App::run() {
     sf::RenderWindow window;
     if (!opts_.headless) {
         window.create(sf::VideoMode({W, H}), "Snake Arena - SFML 3", sf::Style::Default);
+        sf::Image iconImg;
+        if (iconImg.loadFromFile(opts_.assetsDir + "/icons/app_icon.png")) {
+            window.setIcon(iconImg.getSize(), iconImg.getPixelsPtr());
+        }
         appliedFps_ = settings_.targetFps;
         window.setFramerateLimit(static_cast<unsigned int>(appliedFps_));
         auto sz = window.getSize();

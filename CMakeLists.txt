@@ -81,7 +81,7 @@ elseif(APPLE)
     target_compile_definitions(snake_core PUBLIC SNAKE_APP_VERSION="${PROJECT_VERSION}")
 endif()
 
-add_executable(SnakeGame
+set(SNAKE_APP_SOURCES
     src/UI/TextRenderer.cpp
     src/UI/Icons.cpp
     src/UI/LogoRenderer.cpp
@@ -91,6 +91,11 @@ add_executable(SnakeGame
     src/UI/AppScreensPlay.cpp
     src/main.cpp
 )
+if(WIN32)
+    list(APPEND SNAKE_APP_SOURCES assets/icons/app.rc)
+endif()
+
+add_executable(SnakeGame ${SNAKE_APP_SOURCES})
 
 target_link_libraries(SnakeGame PRIVATE snake_core)
 
