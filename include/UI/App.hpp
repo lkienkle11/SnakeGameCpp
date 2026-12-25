@@ -5,6 +5,7 @@
 #include "Core/Leaderboard.hpp"
 #include "Core/Settings.hpp"
 #include "Core/SnakeEngine.hpp"
+#include "Core/VersionInfo.hpp"
 #include "Network/P2PManager.hpp"
 #include "UI/TextRenderer.hpp"
 #include "UI/Widgets.hpp"
@@ -61,6 +62,7 @@ struct AppOptions {
     std::string dataDir = ".";
     std::string assetsDir = "assets";
     uint16_t discoveryPort = 0; // optional override for testing
+    std::string updateUrl;      // optional override for testing
 };
 
 class App {
@@ -88,6 +90,8 @@ private:
     // Menu & setup screens (AppScreensMenu.cpp)
     void renderMainMenu(sf::RenderTarget& target, float dt);
     void renderAbout(sf::RenderTarget& target, float dt);
+    void renderVersionHistoryModal(sf::RenderTarget& target, float dt);
+    void renderUpdateModal(sf::RenderTarget& target, float dt);
     void renderSettings(sf::RenderTarget& target, float dt);
     void renderEnterName(sf::RenderTarget& target, float dt);
     void renderModeSelect(sf::RenderTarget& target, float dt);
@@ -207,6 +211,17 @@ private:
     // Offscreen render target for test bridge
     sf::RenderTexture bridgeTarget_;
     float bridgePublishAccum_ = 0.0f;
+
+    // Version history & background update checker state
+    UpdateChecker updateChecker_;
+    bool showVersionHistoryModal_ = false;
+    float versionHistoryScrollY_ = 0.0f;
+    float versionHistoryMaxScrollY_ = 0.0f;
+    sf::RenderTexture versionListTarget_;
+    bool showUpdateModal_ = false;
+    bool startupUpdatePrompted_ = false;
+    bool manualCheckPendingToast_ = false;
+    float wheelDeltaAccum_ = 0.0f;
 };
 
 } // namespace snake::ui

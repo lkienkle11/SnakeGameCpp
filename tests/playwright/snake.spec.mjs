@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 
 const ROOT = path.resolve(import.meta.dirname, '..', '..');
@@ -23,7 +24,7 @@ async function waitForBridge(port) {
   throw new Error(`Bridge on port ${port} did not become ready`);
 }
 
-function launchGameInstance(port, dataDir, discPort = 54088) {
+function launchGameInstance(port, dataDir, discPort = 54088, extraArgs = []) {
   fs.mkdirSync(dataDir, { recursive: true });
   const proc = spawn(
     EXE,
@@ -32,7 +33,8 @@ function launchGameInstance(port, dataDir, discPort = 54088) {
       '--headless',
       '--data-dir', dataDir,
       '--assets-dir', ASSETS,
-      '--discovery-port', String(discPort)
+      '--discovery-port', String(discPort),
+      ...extraArgs
     ],
     { cwd: ROOT, stdio: 'ignore' }
   );
@@ -96,8 +98,8 @@ test.describe('Snake Arena C++ SFML 3 E2E Verification', () => {
       await waitForScreen(page, 'About');
       await page.screenshot({ path: path.join(ARTIFACTS_DIR, '02-about.png') });
 
-      // Click "Quay lại" (x=402, y=445)
-      await clickCanvas(page, 402, 445);
+      // Click "Quay lại" (x=331, y=483)
+      await clickCanvas(page, 331, 483);
       await waitForScreen(page, 'MainMenu');
 
       // Click "Cài đặt" (button 2 at x=560, y=283)
@@ -398,6 +400,108 @@ test.describe('Snake Arena C++ SFML 3 E2E Verification', () => {
       await ctxGuest.close();
       procHost.kill();
       procGuest.kill();
+    }
+  });
+
+  test('4. Version History Scrollable Dialog (vi/en) & Background Update Checker', async ({ page }) => {
+    const dataDir = path.join(ROOT, '.tmp', 'e2e_run4');
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.writeFileSync(path.join(dataDir, 'setting.json'), JSON.stringify({
+      ingameName: 'UpdateTester',
+      language: 'vi'
+    }));
+
+    const mockServer = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        tag_name: 'v2.0.0',
+        name: 'Snake Arena v2.0.0',
+        body: 'New Championship Arena & Replay System.',
+        html_url: 'https://github.com/lkienkle11/SnakeGameCpp/releases/tag/v2.0.0'
+      }));
+    });
+    await new Promise((resolve) => mockServer.listen(0, '127.0.0.1', resolve));
+    const mockPort = mockServer.address().port;
+
+    const port = 18105;
+    const proc = launchGameInstance(port, dataDir, 54094, [
+      '--update-url', `http://127.0.0.1:${mockPort}/latest`
+    ]);
+
+    try {
+      await waitForBridge(port);
+      await page.goto(`http://127.0.0.1:${port}/`);
+      await waitForScreen(page, 'MainMenu');
+
+      // Wait for background update check to auto-open Update dialog
+      for (let i = 0; i < 40; i++) {
+        const st = await getState(page);
+        if (st.showUpdateModal) break;
+        await sleep(100);
+      }
+      const stUpd = await getState(page);
+      expect(stUpd.appVersion).toBe('1.1.0');
+      expect(stUpd.updateAvailable).toBeTruthy();
+      expect(stUpd.latestVersion).toBe('v2.0.0');
+      expect(stUpd.showUpdateModal).toBeTruthy();
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, '18-update-available-modal.png') });
+
+      // Click "Để sau" (x=388, y=449)
+      await clickCanvas(page, 388, 449);
+      await sleep(200);
+      expect((await getState(page)).showUpdateModal).toBeFalsy();
+
+      // Open About ("Thông tin chi tiết", x=560, y=353)
+      await clickCanvas(page, 560, 353);
+      await waitForScreen(page, 'About');
+      await sleep(200);
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, '19-about-with-update.png') });
+
+      // Open Version History ("Thông tin phiên bản", x=506, y=483)
+      await clickCanvas(page, 506, 483);
+      await sleep(250);
+      let vhState = await getState(page);
+      expect(vhState.showVersionHistoryModal).toBeTruthy();
+
+      // Scroll down inside the version list using mouse wheel & scroll down button
+      await page.mouse.move(500, 320);
+      await page.mouse.wheel(0, 240);
+      await sleep(200);
+      await clickCanvas(page, 344, 574); // ▼ button
+      await sleep(200);
+      vhState = await getState(page);
+      expect(vhState.versionScrollY).toBeGreaterThan(0);
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, '20-version-history-modal-vi.png') });
+
+      // Close modal ("Đóng", x=842, y=574) & Back to MainMenu ("Quay lại", x=331, y=483)
+      await clickCanvas(page, 842, 574);
+      await sleep(150);
+      await clickCanvas(page, 331, 483);
+      await waitForScreen(page, 'MainMenu');
+
+      // Switch to English in Settings -> Display and verify English Version History
+      await clickCanvas(page, 560, 283);
+      await waitForScreen(page, 'Settings');
+      await clickCanvas(page, 458, 213); // Display tab
+      await sleep(150);
+      await clickCanvas(page, 750, 474); // Language dropdown
+      await sleep(150);
+      await clickCanvas(page, 750, 550); // English option
+      await sleep(200);
+      expect((await getState(page)).language).toBe('en');
+
+      // Back -> About -> Version History in English
+      await clickCanvas(page, 238, 610);
+      await waitForScreen(page, 'MainMenu');
+      await clickCanvas(page, 560, 353);
+      await waitForScreen(page, 'About');
+      await clickCanvas(page, 506, 483);
+      await sleep(250);
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, '21-version-history-modal-en.png') });
+    } finally {
+      proc.kill();
+      await new Promise((resolve) => mockServer.close(resolve));
     }
   });
 });

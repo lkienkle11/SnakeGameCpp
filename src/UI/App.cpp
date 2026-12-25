@@ -215,6 +215,9 @@ int App::run() {
         screen_ = Screen::EnterName;
     }
 
+    // Start parallel non-blocking check for newer game version on GitHub
+    updateChecker_.startCheckAsync(opts_.updateUrl);
+
     if (opts_.testBridgePort > 0) {
         (void)bridgeTarget_.resize({W, H});
         bridge_.start(opts_.testBridgePort, static_cast<int>(W), static_cast<int>(H));
@@ -224,6 +227,7 @@ int App::run() {
 
     while (!shouldQuit_ && (opts_.headless || window.isOpen())) {
         mousePressedEdge_ = false;
+        wheelDeltaAccum_ = 0.0f;
 
         if (!opts_.headless) {
             processWindowEvents(window);
@@ -300,6 +304,10 @@ void App::processWindowEvents(sf::RenderWindow& window) {
             }
         } else if (const auto* kp = event->getIf<sf::Event::KeyPressed>()) {
             handleKeyPressed(static_cast<int>(kp->code), kp->control, kp->shift);
+        } else if (const auto* mw = event->getIf<sf::Event::MouseWheelScrolled>()) {
+            if (mw->wheel == sf::Mouse::Wheel::Vertical) {
+                wheelDeltaAccum_ += mw->delta;
+            }
         } else if (const auto* te = event->getIf<sf::Event::TextEntered>()) {
             char32_t cp = te->unicode;
             // Control chars (< 32, including Backspace=8 and Ctrl+A/C/V/X=1..26) are handled in KeyPressed
@@ -325,6 +333,10 @@ void App::processBridgeInputs(sf::RenderWindow* window) {
             case BridgeInputEvent::Type::MouseUp:
                 rawMousePixel_ = {ev.x, ev.y};
                 mouseDown_ = false;
+                break;
+            case BridgeInputEvent::Type::MouseWheel:
+                rawMousePixel_ = {ev.x, ev.y};
+                wheelDeltaAccum_ += ev.wheelDelta;
                 break;
             case BridgeInputEvent::Type::KeyPress: {
                 int code = jsKeyToSfmlKey(ev.keyName);
@@ -502,6 +514,27 @@ void App::update(float dt) {
             switchScreen(Screen::MultiLobby);
         }
     }
+
+    // Surface background update check results cleanly
+    auto upd = updateChecker_.snapshot();
+    if (!startupUpdatePrompted_ && upd.checked && !upd.checking && upd.updateAvailable &&
+        (screen_ == Screen::MainMenu || screen_ == Screen::ModeSelect)) {
+        startupUpdatePrompted_ = true;
+        showUpdateModal_ = true;
+    }
+    if (manualCheckPendingToast_ && upd.checked && !upd.checking) {
+        manualCheckPendingToast_ = false;
+        if (upd.updateAvailable) {
+            startupUpdatePrompted_ = true;
+            showUpdateModal_ = true;
+        } else if (upd.fetchError) {
+            toastText_ = tr("about.check_failed");
+            toastTimer_ = 2.6f;
+        } else {
+            toastText_ = trFmt("about.up_to_date", {std::string("v") + kAppVersion});
+            toastTimer_ = 2.6f;
+        }
+    }
 }
 
 void App::render(sf::RenderTarget& target, float dt) {
@@ -528,6 +561,14 @@ void App::render(sf::RenderTarget& target, float dt) {
         LogoRenderer::draw(target, text_, {theme::kWindowW * 0.5f, 22.0f}, animTime_, screenFade_);
     }
 
+    bool blockingModal = showVersionHistoryModal_ || showUpdateModal_;
+    bool savedPressed = mousePressedEdge_;
+    bool savedDown = mouseDown_;
+    if (blockingModal) {
+        mousePressedEdge_ = false;
+        mouseDown_ = false;
+    }
+
     switch (screen_) {
         case Screen::MainMenu: renderMainMenu(target, dt); break;
         case Screen::About: renderAbout(target, dt); break;
@@ -550,6 +591,17 @@ void App::render(sf::RenderTarget& target, float dt) {
         case Screen::Gameplay2P: renderGameplay2P(target, dt); break;
     }
 
+    if (blockingModal) {
+        mousePressedEdge_ = savedPressed;
+        mouseDown_ = savedDown;
+        if (showVersionHistoryModal_) {
+            renderVersionHistoryModal(target, dt);
+        }
+        if (showUpdateModal_) {
+            renderUpdateModal(target, dt);
+        }
+    }
+
     if (toastTimer_ > 0.0f && !toastText_.empty()) {
         float w = std::min(560.0f, text_.measureWidth(toastText_, 14, true) + 40.0f);
         sf::FloatRect tr{{(theme::kWindowW - w) * 0.5f, theme::kWindowH - 54.0f}, {w, 36.0f}};
@@ -560,6 +612,7 @@ void App::render(sf::RenderTarget& target, float dt) {
 
 std::string App::buildBridgeStateJson() const {
     auto snap = p2p_.snapshot();
+    auto upd = updateChecker_.snapshot();
     nlohmann::json j = {
         {"screen", screenNameStr(screen_)},
         {"language", settings_.language},
@@ -567,6 +620,12 @@ std::string App::buildBridgeStateJson() const {
         {"windowH", static_cast<int>(windowH_)},
         {"ingameName", settings_.ingameName},
         {"targetFps", settings_.targetFps},
+        {"appVersion", kAppVersion},
+        {"updateAvailable", upd.updateAvailable},
+        {"latestVersion", upd.latestVersion},
+        {"showVersionHistoryModal", showVersionHistoryModal_},
+        {"showUpdateModal", showUpdateModal_},
+        {"versionScrollY", versionHistoryScrollY_},
         {"score", (screen_ == Screen::Gameplay2P) ? engine2P_.score() : engine1P_.score()},
         {"outcome", static_cast<int>((screen_ == Screen::Gameplay2P) ? engine2P_.outcome() : engine1P_.outcome())},
         {"roomCode", snap.roomCode},

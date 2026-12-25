@@ -1,43 +1,145 @@
-# Snake Arena — C++2D & SFML 3.1.0
+# Snake Arena — C++17 & SFML 3.1.0 (`v1.1.0`)
 
-Modern 2D Snake game written in C++17 with **SFML 3.1.0**, featuring single-player modes, serverless LAN/WiFi P2P multiplayer, Hamiltonian-safe obstacle generation, full UTF-8 rendering, real-time `setting.json` persistence, procedural audio, and Playwright E2E verification.
+Modern cross-platform 2D Snake game written in **C++17** with **SFML 3.1.0**, created by **Lê Kiên** (`https://github.com/lkienkle11/SnakeGameCpp`).
 
-## Features
-- **Single Player**:
-  - Timed (`By Level` or `Custom mm:ss` up to `99:99`) and Untimed modes
-  - Normal food & Special food (bonus time scaling with snake & map level)
-  - 3 snake speeds, 3 map sizes (`16×12`, `24×18`, `32×24`), and 3 map obstacle difficulties using a **Hamiltonian-cycle-preserving U-bend pruning algorithm** so the snake can always reach maximum length (`W×H − obstacles`)
-  - Top-5 persistent leaderboard (`scores_1p.json`) with rank highlighting
-- **2-Player LAN / WiFi P2P (Serverless)**:
-  - Random 6-digit room creation & UDP LAN discovery
-  - Join validation: room full (max 2), room not found / different network, high ping (`> 600ms`), and case-sensitive UTF-8 duplicate ingame name detection
-  - Real-time ping display (`ms`), synchronized lobby match settings, live opponent spectating (`Quan sát đối phương`), and persistent `online_history.json`
-- **Settings & Customization**:
-  - Auto-saved real-time to `setting.json`
-  - **Extensible i18n (`vi` / `en`)**: Switch live between Tiếng Việt (default) and English in Settings -> Display, backed by `assets/locales/*.json`
-  - **Responsive Desktop Window**: Resizable from compact (`800×520`) to widescreen/maximized (`1440×900+`) with proportional UI scaling and dynamic arena expansion
-  - UTF-8 ingame name validation (`>= 3` non-space chars, no leading/trailing spaces)
-  - 4 independent procedural audio volume sliders, 30/60 FPS selector, score HUD position, food shape, color presets + hex input, and interactive keyboard remapping modal
-- **Cross-Platform & Automated Release v1.0.0**:
-  - Targets **Windows 7+** (`_WIN32_WINNT=0x0601`), **Ubuntu 20.04+**, and **macOS 15**
-  - Packaging scripts in `packaging/` (`build_windows.ps1`, `build_linux_deb.sh`, `build_macos_dmg.sh`) and automated GitHub Actions release workflow in `.github/workflows/release.yml` creating `.exe`, `.deb`, and `.dmg` on push to `main`!
-- **Multithreading**:
-  - Dedicated P2P UDP networking & RTT heartbeat thread (`P2PManager`)
-  - Optional HTTP/Canvas test bridge thread (`--test-bridge <port>`) for automated Playwright E2E testing & video capture
+Features smooth 30/60 FPS rendering, Vietnamese & English localization (`vi` default), Hamiltonian-safe obstacle generation, serverless LAN/WiFi P2P 2-player battles, in-app scrollable Version History, background GitHub Release update checking, full UTF-8 input editing (`Ctrl+A/C/V/X` & selection), and automated Playwright E2E verification.
 
-## Build & Run
+---
+
+## Highlights & Game Modes
+
+### Single Player (1P)
+- **Timed & Untimed Modes**:
+  - **Timed**: Choose **By Level** or **Custom (`mm:ss`, max `99:99`)**. Reach maximum snake length (`W×H − obstacles`) to win immediately, or score as much as possible before time expires.
+  - **Untimed**: Survive obstacles and self-collisions to conquer the entire arena.
+- **Food Types**:
+  - **Normal Food**: Classic growth and points scaling by snake speed & map obstacle level (speed multiplier outweighs map bonus).
+  - **Special Food**: Adds extra seconds in Timed mode (higher difficulty grants larger bonus time).
+- **Hamiltonian-Safe Obstacles**:
+  - Uses randomized spanning-tree Hamiltonian cycle generation + U-bend domino pruning (`MapGenerator`), guaranteeing 100% of generated maps have a closed Hamiltonian tour over all free tiles so players can always achieve maximum length.
+- **Top-5 Leaderboard (`scores_1p.json`)**:
+  - Persists top 5 scores (skipping `0`-score runs) and highlights the current run's rank inside or outside Top 5 (`...` + actual rank).
+
+### Two Players — Serverless LAN / WiFi P2P (2P)
+- **Pure Client-to-Client UDP**: Zero dedicated server required — works seamlessly across **Windows ↔ macOS ↔ Ubuntu Linux** on the same LAN or WiFi network (plus optional direct Host IP entry across subnets/VMs).
+- **6-Digit Room Code**: Host creates a random 6-digit code; Guest enters the code with full validation:
+  - Room full (`max 2 players`)
+  - Room not found / unreachable across networks
+  - Unstable link (`ping > 600 ms` rejected)
+  - Case-sensitive UTF-8 duplicate ingame name rejection
+- **Synchronized Lobby & Gameplay**:
+  - Real-time ping (`ms`) display in lobby and bottom-left HUD outside the board
+  - Read-only **Spectator Mode (`Quan sát đối phương`)** after crashing or timing out while the opponent is still alive
+  - Match history persisted with timestamps to `online_history.json`
+
+### Settings, HUD & App Details
+- **First-Launch Name Prompt**: Prompts for a valid UTF-8 ingame name (`>= 3` non-space chars, no leading/trailing whitespace) if `setting.json` does not yet have one.
+- **Real-Time Persistence (`setting.json`)**: Audio sliders (music, move, eat, crash), 30/60 FPS, score/timer corner (`TopRight` / `TopLeft`), food shape (`Circle` / `Square`), color presets + hex input, custom keybinds with confirmation dialog, and live language switching (`assets/locales/vi.json`, `assets/locales/en.json`).
+- **HUD Outside Board Area**: Score, Timer, Opponent score, and Ping cards stay outside the playable grid in both 1P and 2P modes.
+- **Version History & Background Update Checker**:
+  - Click **Thông tin phiên bản / Version History** in *Game Details* for a scrollable, localized changelog (`assets/versions.json`).
+  - Checks `https://api.github.com/repos/lkienkle11/SnakeGameCpp/releases/latest` asynchronously on startup and via **Check cập nhật / Check for Updates** without blocking the UI.
+- **Multithreading**: Dedicated P2P UDP networking thread (`P2PManager`), async update-check worker thread (`UpdateChecker`), and optional HTTP/Canvas Playwright test bridge thread (`--test-bridge`).
+
+---
+
+## Download & Run Prebuilt Releases (`v1.1.0`)
+
+Prebuilt binaries for all three platforms are published automatically on [GitHub Releases](https://github.com/lkienkle11/SnakeGameCpp/releases/latest).
+
+### Windows (Windows 7 SP1 / 10 / 11 — x64)
+1. Download **`SnakeArena-1.1.0-win64-portable.zip`** (recommended, includes `assets/` fonts, locales & `versions.json`) or **`SnakeArena-1.1.0-win64.exe`**.
+2. Extract the `.zip` into any folder and double-click `SnakeGame.exe` (keep the `assets/` folder next to `SnakeGame.exe`).
+3. **Firewall / LAN P2P**: Allow `SnakeGame.exe` on **Private networks** if Windows Defender Firewall prompts so UDP LAN discovery (`54088`+) and P2P gameplay packets work between devices.
+4. **Saved Data**: Stored alongside the executable (or `--data-dir <path>`) in `setting.json`, `scores_1p.json`, and `online_history.json`.
+
+### macOS (macOS 14 / 15 / 26 — Apple Silicon arm64 `.dmg`)
+1. Download **`SnakeArena-1.1.0-macos26-arm64.dmg`**.
+2. Double-click the `.dmg` to mount it, then drag **Snake Arena.app** into `/Applications`.
+3. **First Launch (Unsigned Open-Source Build)**: If macOS Gatekeeper warns that the app is from an unidentified developer:
+   - Right-click **Snake Arena.app** → **Open** (or **System Settings → Privacy & Security → Open Anyway**), **or** run in Terminal:
+     ```bash
+     xattr -cr "/Applications/Snake Arena.app"
+     ```
+4. **Saved Data**: Automatically stored in `~/Library/Application Support/SnakeArena/` (`setting.json`, `scores_1p.json`, `online_history.json`).
+
+### Linux (Ubuntu 20.04+ / Debian — `amd64` `.deb`)
+1. Download **`SnakeArena-1.1.0-linux-amd64.deb`**.
+2. Install via `apt` (automatically resolves runtime X11/GL/ALSA/udev libraries):
+   ```bash
+   sudo apt update
+   sudo apt install ./SnakeArena-1.1.0-linux-amd64.deb
+   ```
+3. Launch **Snake Arena** from your desktop application menu or run `snake-arena` in a terminal.
+4. **Firewall / LAN P2P**: If `ufw` is active, allow local UDP traffic between peers (e.g., `sudo ufw allow proto udp from 192.168.0.0/16`).
+5. **Saved Data**: Stored in `${XDG_DATA_HOME:-$HOME/.local/share}/snake-arena/`.
+
+---
+
+## Build from Source
+
+Requires **CMake >= 3.28** and a **C++17** compiler. On fresh machines without prebuilt SFML DLLs, CMake automatically fetches and statically builds **SFML 3.1.0** via `FetchContent` (`-DUSE_BUNDLED_SFML_SRC=ON`).
+
+### Windows
 ```powershell
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DUSE_BUNDLED_SFML_SRC=ON
 cmake --build build -j 8
 .\build\SnakeGame.exe
 ```
+Or stage the Windows portable bundle + ZIP using the included MinGW toolchain/layout:
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\build_windows.ps1
+```
 
-## Tests
+### macOS (Xcode Command Line Tools / Clang)
+```bash
+xcode-select --install   # if not already installed
+bash packaging/build_macos_dmg.sh
+# Outputs dist/SnakeArena-1.1.0-macos26-arm64.dmg (and runs unit tests)
+```
+Or run directly from a CMake build:
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DUSE_BUNDLED_SFML_SRC=ON -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
+cmake --build build -j"$(sysctl -n hw.ncpu)"
+./build/SnakeGame
+```
+
+### Linux (Ubuntu 20.04 / 22.04 / 24.04)
+Install build dependencies:
+```bash
+sudo apt-get update
+sudo apt-get install -y \
+  build-essential cmake ninja-build git dpkg-dev pkg-config curl ca-certificates \
+  libx11-dev libxrandr-dev libxcursor-dev libxi-dev \
+  libgl1-mesa-dev libudev-dev libasound2-dev
+```
+Build & package `.deb` (runs unit tests and bundles SFML + codecs statically):
+```bash
+bash packaging/build_linux_deb.sh
+# Outputs dist/SnakeArena-1.1.0-linux-amd64.deb
+```
+
+---
+
+## Testing
 - **C++ Unit & Integration Tests (`doctest`)**:
   ```powershell
-  .\build\snake_unit_tests.exe
+  .\build\snake_unit_tests.exe      # Windows
+  ./build/snake_unit_tests          # Linux / macOS
   ```
-- **Playwright E2E Tests (Video + Frame Capture against live `SnakeGame.exe`)**:
+- **Playwright E2E Verification (Video + Screenshot Capture via `--test-bridge`)**:
   ```powershell
   npx playwright test --config=tests/playwright/playwright.config.mjs
   ```
+- **Cross-OS LAN P2P Headless Harness (`p2p_cross_peer`)**:
+  Verify UDP LAN discovery and match synchronization between two OS instances:
+  ```bash
+  ./build/p2p_cross_peer host
+  ./build/p2p_cross_peer guest <6-digit-code> [optional-host-ip]
+  ```
+
+---
+
+## Version History
+- **`v1.1.0`** (`2026-12-25`): Added scrollable multi-language **Version History** modal, background non-blocking GitHub **Update Checker** + startup prompt, separated 1P/2P HUD & Ping cleanly outside the game board, removed redundant Settings autosave label, and expanded Windows/macOS/Linux `README.md`.
+- **`v1.0.0`** (`2026-12-25`): Initial cross-platform release with C++17 + SFML 3.1.0, Hamiltonian-safe obstacles, 1P & serverless P2P 2P modes, i18n (`vi`/`en`), UTF-8 input editing (`Ctrl+A/C/V/X` & selection), first-launch name prompt, and automated `.exe`/`.deb`/`.dmg` CI releases.

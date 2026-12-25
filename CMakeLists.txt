@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.26)
-project(SnakeGameCpp VERSION 1.0.0 LANGUAGES CXX)
+project(SnakeGameCpp VERSION 1.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -45,6 +45,7 @@ add_library(snake_core STATIC
     src/Core/MapGenerator.cpp
     src/Core/SnakeEngine.cpp
     src/Core/Leaderboard.cpp
+    src/Core/VersionInfo.cpp
     src/Audio/SoundManager.cpp
     src/Network/P2PManager.cpp
     src/Bridge/TestBridge.cpp
@@ -68,13 +69,16 @@ target_link_libraries(snake_core PUBLIC
 
 if(WIN32)
     # Target Windows 7+ (0x0601) compatibility
-    target_compile_definitions(snake_core PUBLIC _WIN32_WINNT=0x0601 WINVER=0x0601 NOMINMAX WIN32_LEAN_AND_MEAN)
-    target_link_libraries(snake_core PUBLIC ws2_32 iphlpapi shell32)
+    target_compile_definitions(snake_core PUBLIC _WIN32_WINNT=0x0601 WINVER=0x0601 NOMINMAX WIN32_LEAN_AND_MEAN SNAKE_APP_VERSION="${PROJECT_VERSION}")
+    target_link_libraries(snake_core PUBLIC ws2_32 iphlpapi shell32 winhttp)
     if(MSVC)
         target_compile_options(snake_core PUBLIC /utf-8)
     endif()
 elseif(UNIX AND NOT APPLE)
+    target_compile_definitions(snake_core PUBLIC SNAKE_APP_VERSION="${PROJECT_VERSION}")
     target_link_libraries(snake_core PUBLIC ${CMAKE_DL_LIBS})
+elseif(APPLE)
+    target_compile_definitions(snake_core PUBLIC SNAKE_APP_VERSION="${PROJECT_VERSION}")
 endif()
 
 add_executable(SnakeGame

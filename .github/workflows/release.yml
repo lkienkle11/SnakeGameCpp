@@ -1,4 +1,4 @@
-name: Build & Release v1.0.0 (Windows, Linux, macOS)
+name: Build & Release v1.1.0 (Windows, Linux, macOS)
 
 on:
   push:
@@ -24,14 +24,14 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist/win-pkg | Out-Null
           Copy-Item build/SnakeGame.exe dist/win-pkg/SnakeGame.exe
           Copy-Item -Recurse assets dist/win-pkg/assets
-          Compress-Archive -Path dist/win-pkg/* -DestinationPath dist/SnakeArena-1.0.0-win64-portable.zip -Force
-          Copy-Item build/SnakeGame.exe dist/SnakeArena-1.0.0-win64.exe
+          Compress-Archive -Path dist/win-pkg/* -DestinationPath dist/SnakeArena-1.1.0-win64-portable.zip -Force
+          Copy-Item build/SnakeGame.exe dist/SnakeArena-1.1.0-win64.exe
       - uses: actions/upload-artifact@v4
         with:
           name: windows-dist
           path: |
-            dist/SnakeArena-1.0.0-win64.exe
-            dist/SnakeArena-1.0.0-win64-portable.zip
+            dist/SnakeArena-1.1.0-win64.exe
+            dist/SnakeArena-1.1.0-win64-portable.zip
 
   build-linux:
     runs-on: ubuntu-22.04
@@ -55,7 +55,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: linux-dist
-          path: dist/SnakeArena-1.0.0-linux-*.deb
+          path: dist/SnakeArena-1.1.0-linux-*.deb
 
   build-macos:
     runs-on: macos-26
@@ -66,7 +66,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: macos-dist
-          path: dist/SnakeArena-1.0.0-macos*.dmg
+          path: dist/SnakeArena-1.1.0-macos*.dmg
 
   release:
     needs: [build-windows, build-linux, build-macos]
@@ -75,11 +75,11 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: all-artifacts
-      - name: Create GitHub Release v1.0.0
+      - name: Create GitHub Release v1.1.0
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0
-          name: Snake Arena v1.0.0
+          tag_name: v1.1.0
+          name: Snake Arena v1.1.0
           draft: false
           prerelease: false
           files: |

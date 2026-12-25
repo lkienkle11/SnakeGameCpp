@@ -3,9 +3,11 @@
 #include "Core/Utf8Utils.hpp"
 #include "UI/Theme.hpp"
 #include <SFML/Graphics/RectangleShape.hpp>
+#include <SFML/Graphics/Sprite.hpp>
 #include <SFML/Window/Clipboard.hpp>
 #include <algorithm>
 #include <cstdlib>
+#include <sstream>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -30,6 +32,30 @@ void openUrlCrossPlatform(const char* url) {
     std::string cmd = std::string("xdg-open \"") + url + "\" >/dev/null 2>&1 &";
     std::system(cmd.c_str());
 #endif
+}
+
+std::vector<std::string> wrapTextLines(const TextRenderer& trnd,
+                                       const std::string& text,
+                                       unsigned int fontSize,
+                                       float maxWidth) {
+    std::vector<std::string> lines;
+    std::istringstream iss(text);
+    std::string word;
+    std::string cur;
+    while (iss >> word) {
+        std::string cand = cur.empty() ? word : (cur + " " + word);
+        if (trnd.measureWidth(cand, fontSize, false) <= maxWidth) {
+            cur = std::move(cand);
+        } else {
+            if (!cur.empty()) {
+                lines.push_back(std::move(cur));
+            }
+            cur = std::move(word);
+        }
+    }
+    if (!cur.empty()) lines.push_back(std::move(cur));
+    if (lines.empty()) lines.push_back("");
+    return lines;
 }
 
 } // namespace
@@ -88,41 +114,266 @@ void App::renderMainMenu(sf::RenderTarget& target, float dt) {
 }
 
 void App::renderAbout(sf::RenderTarget& target, float dt) {
-    sf::FloatRect card = centeredPanelRect(540.0f, 340.0f, 155.0f);
+    sf::FloatRect card = centeredPanelRect(640.0f, 386.0f, 148.0f);
     drawRoundedRect(target, card, 18.0f, theme::BgSurface, theme::BorderSubtle, 1.3f);
 
-    float x = card.position.x + 32.0f;
-    float y = card.position.y + 28.0f;
+    float x = card.position.x + 30.0f;
+    float y = card.position.y + 26.0f;
+    float innerW = card.size.x - 60.0f;
     text_.draw(target, tr("about.title"), {x, y}, 22, theme::TextPrimary, true);
 
     auto drawInfoRow = [&](float ry, const std::string& k, const std::string& v, sf::Color valCol) {
-        sf::FloatRect row{{x, ry}, {card.size.x - 64.0f, 44.0f}};
+        sf::FloatRect row{{x, ry}, {innerW, 44.0f}};
         drawRoundedRect(target, row, 10.0f, theme::BgInput, theme::BorderSubtle, 1.0f);
         text_.draw(target, k, {row.position.x + 14.0f, ry + 11.0f}, 14, theme::TextSecondary, false);
         text_.draw(target, v, {row.position.x + row.size.x - 14.0f, ry + 11.0f}, 15, valCol, true, TextAlign::Right);
     };
 
-    drawInfoRow(y + 52.0f, tr("about.version"), "v1.0.0", theme::EmeraldBright);
-    drawInfoRow(y + 106.0f, tr("about.author"), "Lê Kiên", theme::TextPrimary);
+    drawInfoRow(y + 48.0f, tr("about.version"), std::string("v") + kAppVersion, theme::EmeraldBright);
+    drawInfoRow(y + 102.0f, tr("about.author"), kAppAuthor, theme::TextPrimary);
 
-    sf::FloatRect ghRow{{x, y + 160.0f}, {card.size.x - 64.0f, 44.0f}};
+    sf::FloatRect ghRow{{x, y + 156.0f}, {innerW, 44.0f}};
     bool ghHov = ghRow.contains(mousePos_);
     drawRoundedRect(target, ghRow, 10.0f, theme::BgInput, ghHov ? theme::Sky : theme::BorderSubtle, 1.2f);
     text_.draw(target, tr("about.github"), {ghRow.position.x + 14.0f, ghRow.position.y + 11.0f}, 14, theme::TextSecondary, false);
-    text_.draw(target, "https://github.com/lkienkle11", {ghRow.position.x + ghRow.size.x - 14.0f, ghRow.position.y + 11.0f},
+    text_.draw(target, kGithubProfileUrl, {ghRow.position.x + ghRow.size.x - 14.0f, ghRow.position.y + 11.0f},
                14, theme::Sky, true, TextAlign::Right);
     if (ghHov && mousePressedEdge_) {
-        sf::Clipboard::setString("https://github.com/lkienkle11");
+        sf::Clipboard::setString(kGithubProfileUrl);
         toastText_ = tr("about.copied");
         toastTimer_ = 2.0f;
-        openUrlCrossPlatform("https://github.com/lkienkle11");
+        openUrlCrossPlatform(kGithubProfileUrl);
     }
 
-    if (drawButton(target, text_, {{x, card.position.y + card.size.y - 72.0f}, {160.0f, 46.0f}}, tr("common.back"),
-                   {ButtonStyle::Variant::Secondary, IconType::Back, false, 15},
+    auto upd = updateChecker_.snapshot();
+    float btnY = card.position.y + card.size.y - 74.0f;
+
+    if (drawButton(target, text_, {{x, btnY}, {122.0f, 46.0f}}, tr("common.back"),
+                   {ButtonStyle::Variant::Secondary, IconType::Back, false, 14},
                    nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
         sound_.playClick();
         switchScreen(Screen::MainMenu);
+    }
+
+    if (drawButton(target, text_, {{x + 134.0f, btnY}, {204.0f, 46.0f}}, tr("about.version_history"),
+                   {ButtonStyle::Variant::Secondary, IconType::Info, false, 14},
+                   nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
+        sound_.playClick();
+        versionHistoryScrollY_ = 0.0f;
+        showVersionHistoryModal_ = true;
+    }
+
+    std::string updLabel = upd.updateAvailable
+                               ? tr("about.update_available_btn")
+                               : (upd.checking ? tr("about.checking") : tr("about.check_update"));
+    ButtonStyle::Variant updVar = upd.updateAvailable ? ButtonStyle::Variant::Primary : ButtonStyle::Variant::Secondary;
+    IconType updIcon = upd.updateAvailable ? IconType::Zap : IconType::Check;
+
+    if (drawButton(target, text_, {{x + 350.0f, btnY}, {innerW - 350.0f, 46.0f}}, updLabel,
+                   {updVar, updIcon, false, 14},
+                   nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt, !upd.checking)) {
+        sound_.playClick();
+        if (upd.updateAvailable) {
+            showUpdateModal_ = true;
+        } else {
+            manualCheckPendingToast_ = true;
+            updateChecker_.startCheckAsync(opts_.updateUrl);
+        }
+    }
+}
+
+void App::renderVersionHistoryModal(sf::RenderTarget& target, float dt) {
+    sf::RectangleShape dim({theme::kWindowW * 1.8f, theme::kWindowH * 1.8f});
+    dim.setPosition({-400.0f, -200.0f});
+    dim.setFillColor(sf::Color(4, 8, 18, 200));
+    target.draw(dim);
+
+    sf::FloatRect modal{{180.0f, 84.0f}, {760.0f, 532.0f}};
+    drawRoundedRect(target, modal, 18.0f, theme::BgSurface, theme::Emerald, 1.5f);
+
+    float mx = modal.position.x + 28.0f;
+    float my = modal.position.y + 22.0f;
+    float mw = modal.size.x - 56.0f;
+    text_.draw(target, tr("about.history_title"), {mx, my}, 22, theme::TextPrimary, true);
+    text_.draw(target, tr("about.scroll_hint"), {mx, my + 28.0f}, 12, theme::TextSecondary, false);
+
+    sf::FloatRect viewportRect{{mx, my + 54.0f}, {mw, 368.0f}};
+    drawRoundedRect(target, viewportRect, 12.0f, theme::BgInput, theme::BorderSubtle, 1.1f);
+
+    const unsigned int texW = static_cast<unsigned int>(viewportRect.size.x);
+    const unsigned int texH = static_cast<unsigned int>(viewportRect.size.y);
+    if (versionListTarget_.getSize().x != texW || versionListTarget_.getSize().y != texH) {
+        (void)versionListTarget_.resize({texW, texH});
+    }
+
+    auto entries = loadVersionHistory(opts_.assetsDir, settings_.language);
+
+    // Measure total content height first for scrollbar clamping
+    float totalH = 14.0f;
+    struct PreparedEntry {
+        const VersionEntry* entry;
+        float boxHeight;
+        std::vector<std::vector<std::string>> wrappedNotes;
+    };
+    std::vector<PreparedEntry> prepared;
+    prepared.reserve(entries.size());
+    float noteMaxW = viewportRect.size.x - 68.0f;
+
+    for (const auto& e : entries) {
+        PreparedEntry pe;
+        pe.entry = &e;
+        float eh = 50.0f;
+        for (const auto& n : e.notes) {
+            auto lines = wrapTextLines(text_, "• " + n, 13, noteMaxW);
+            eh += static_cast<float>(lines.size()) * 20.0f + 4.0f;
+            pe.wrappedNotes.push_back(std::move(lines));
+        }
+        eh += 10.0f;
+        pe.boxHeight = eh;
+        totalH += eh + 14.0f;
+        prepared.push_back(std::move(pe));
+    }
+
+    versionHistoryMaxScrollY_ = std::max(0.0f, totalH - viewportRect.size.y);
+    if (viewportRect.contains(mousePos_) && wheelDeltaAccum_ != 0.0f) {
+        versionHistoryScrollY_ -= wheelDeltaAccum_ * 42.0f;
+    }
+    versionHistoryScrollY_ = std::clamp(versionHistoryScrollY_, 0.0f, versionHistoryMaxScrollY_);
+
+    // Render scrollable cards into clipped RenderTexture
+    versionListTarget_.clear(theme::BgInput);
+    float curY = 14.0f - versionHistoryScrollY_;
+    for (const auto& pe : prepared) {
+        float cardW = viewportRect.size.x - 32.0f;
+        bool isCur = (pe.entry->version == kAppVersion);
+        sf::FloatRect eCard{{12.0f, curY}, {cardW, pe.boxHeight}};
+        if (eCard.position.y + eCard.size.y >= 0.0f && eCard.position.y <= viewportRect.size.y) {
+            drawRoundedRect(versionListTarget_, eCard, 10.0f, theme::BgSurface,
+                            isCur ? theme::Emerald : theme::BorderSubtle, isCur ? 1.3f : 1.0f);
+            text_.draw(versionListTarget_, pe.entry->title, {26.0f, curY + 12.0f}, 15,
+                       isCur ? theme::EmeraldBright : theme::TextPrimary, true);
+            if (!pe.entry->date.empty()) {
+                text_.draw(versionListTarget_, pe.entry->date, {cardW - 4.0f, curY + 14.0f}, 12,
+                           theme::TextMuted, false, TextAlign::Right);
+            }
+            float ny = curY + 42.0f;
+            for (const auto& lines : pe.wrappedNotes) {
+                for (const auto& ln : lines) {
+                    text_.draw(versionListTarget_, ln, {28.0f, ny}, 13, theme::TextSecondary, false);
+                    ny += 20.0f;
+                }
+                ny += 4.0f;
+            }
+        }
+        curY += pe.boxHeight + 14.0f;
+    }
+    versionListTarget_.display();
+
+    sf::Sprite listSprite(versionListTarget_.getTexture());
+    listSprite.setPosition(viewportRect.position);
+    target.draw(listSprite);
+
+    // Draw interactive scrollbar track & thumb
+    if (versionHistoryMaxScrollY_ > 0.0f) {
+        sf::FloatRect track{{viewportRect.position.x + viewportRect.size.x - 12.0f, viewportRect.position.y + 8.0f},
+                            {6.0f, viewportRect.size.y - 16.0f}};
+        drawRoundedRect(target, track, 3.0f, sf::Color(30, 41, 59));
+        float ratio = viewportRect.size.y / totalH;
+        float thumbH = std::max(28.0f, track.size.y * ratio);
+        float scrollFrac = versionHistoryScrollY_ / versionHistoryMaxScrollY_;
+        float thumbY = track.position.y + (track.size.y - thumbH) * scrollFrac;
+        sf::FloatRect thumb{{track.position.x, thumbY}, {track.size.x, thumbH}};
+        drawRoundedRect(target, thumb, 3.0f, theme::Emerald);
+
+        if (mouseDown_ && sf::FloatRect{{track.position.x - 8.0f, track.position.y},
+                                        {track.size.x + 16.0f, track.size.y}}.contains(mousePos_)) {
+            float rel = std::clamp((mousePos_.y - track.position.y - thumbH * 0.5f) /
+                                       std::max(1.0f, track.size.y - thumbH),
+                                   0.0f, 1.0f);
+            versionHistoryScrollY_ = rel * versionHistoryMaxScrollY_;
+        }
+    }
+
+    float footY = modal.position.y + modal.size.y - 62.0f;
+    if (drawButton(target, text_, {{mx, footY}, {84.0f, 40.0f}}, "▲",
+                   {ButtonStyle::Variant::Secondary, IconType::None, true, 14},
+                   nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt,
+                   versionHistoryScrollY_ > 0.0f)) {
+        versionHistoryScrollY_ = std::max(0.0f, versionHistoryScrollY_ - 72.0f);
+    }
+    if (drawButton(target, text_, {{mx + 94.0f, footY}, {84.0f, 40.0f}}, "▼",
+                   {ButtonStyle::Variant::Secondary, IconType::None, true, 14},
+                   nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt,
+                   versionHistoryScrollY_ < versionHistoryMaxScrollY_)) {
+        versionHistoryScrollY_ = std::min(versionHistoryMaxScrollY_, versionHistoryScrollY_ + 72.0f);
+    }
+
+    if (drawButton(target, text_, {{mx + mw - 140.0f, footY}, {140.0f, 40.0f}}, tr("common.close"),
+                   {ButtonStyle::Variant::Primary, IconType::Close, false, 14},
+                   nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
+        sound_.playClick();
+        showVersionHistoryModal_ = false;
+    }
+}
+
+void App::renderUpdateModal(sf::RenderTarget& target, float dt) {
+    auto upd = updateChecker_.snapshot();
+    sf::RectangleShape dim({theme::kWindowW * 1.8f, theme::kWindowH * 1.8f});
+    dim.setPosition({-400.0f, -200.0f});
+    dim.setFillColor(sf::Color(4, 8, 18, 200));
+    target.draw(dim);
+
+    sf::FloatRect modal{{270.0f, 195.0f}, {580.0f, 300.0f}};
+    drawRoundedRect(target, modal, 18.0f, theme::BgSurface, theme::EmeraldBright, 1.5f);
+
+    float mx = modal.position.x + 28.0f;
+    float my = modal.position.y + 26.0f;
+    float mw = modal.size.x - 56.0f;
+
+    drawIcon(target, IconType::Zap, {mx + 14.0f, my + 14.0f}, 24.0f, theme::EmeraldBright);
+    text_.draw(target, tr("update.dialog_title"), {mx + 34.0f, my}, 22, theme::TextPrimary, true);
+
+    std::string body = trFmt("update.dialog_body",
+                             {upd.latestVersion.empty() ? "latest" : upd.latestVersion,
+                              std::string("v") + kAppVersion});
+    auto bodyLines = wrapTextLines(text_, body, 15, mw);
+    float ly = my + 48.0f;
+    for (const auto& ln : bodyLines) {
+        text_.draw(target, ln, {mx, ly}, 15, theme::TextPrimary, false);
+        ly += 24.0f;
+    }
+
+    if (!upd.releaseNotes.empty()) {
+        std::string preview = upd.releaseNotes;
+        std::replace(preview.begin(), preview.end(), '\n', ' ');
+        auto noteLines = wrapTextLines(text_, preview, 13, mw);
+        float ny = ly + 10.0f;
+        for (size_t i = 0; i < noteLines.size() && i < 3; ++i) {
+            text_.draw(target, noteLines[i], {mx, ny}, 13, theme::TextSecondary, false);
+            ny += 20.0f;
+        }
+    } else if (!upd.releaseName.empty()) {
+        text_.draw(target, upd.releaseName, {mx, ly + 10.0f}, 13, theme::TextSecondary, false);
+    }
+
+    float footY = modal.position.y + modal.size.y - 68.0f;
+    if (drawButton(target, text_, {{mx, footY}, {180.0f, 44.0f}}, tr("update.later"),
+                   {ButtonStyle::Variant::Secondary, IconType::Close, false, 14},
+                   nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
+        sound_.playClick();
+        showUpdateModal_ = false;
+    }
+
+    if (drawButton(target, text_, {{mx + mw - 220.0f, footY}, {220.0f, 44.0f}}, tr("update.now"),
+                   {ButtonStyle::Variant::Primary, IconType::Zap, false, 14},
+                   nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
+        sound_.playClick();
+        std::string url = upd.releaseUrl.empty() ? kGithubReleasesUrl : upd.releaseUrl;
+        sf::Clipboard::setString(url);
+        openUrlCrossPlatform(url.c_str());
+        toastText_ = trFmt("update.opened", {upd.latestVersion});
+        toastTimer_ = 2.5f;
+        showUpdateModal_ = false;
     }
 }
 

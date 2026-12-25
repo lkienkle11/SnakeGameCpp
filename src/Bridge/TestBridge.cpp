@@ -150,6 +150,12 @@ canvas.addEventListener('mouseup', (ev) => {
   const p = relCoords(ev);
   sendInput({type: 'mouseup', x: p.x, y: p.y});
 });
+canvas.addEventListener('wheel', (ev) => {
+  ev.preventDefault();
+  const p = relCoords(ev);
+  const delta = ev.deltaY < 0 ? 1.0 : -1.0;
+  sendInput({type: 'wheel', x: p.x, y: p.y, delta: delta});
+}, {passive: false});
 
 window.addEventListener('keydown', (ev) => {
   if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(ev.code)) {
@@ -243,6 +249,11 @@ bool TestBridge::start(int port, int width, int height) {
                 ev.type = BridgeInputEvent::Type::MouseUp;
                 ev.x = j.value("x", 0);
                 ev.y = j.value("y", 0);
+            } else if (type == "wheel") {
+                ev.type = BridgeInputEvent::Type::MouseWheel;
+                ev.x = j.value("x", 0);
+                ev.y = j.value("y", 0);
+                ev.wheelDelta = j.value("delta", 0.0f);
             } else if (type == "keydown") {
                 ev.type = BridgeInputEvent::Type::KeyPress;
                 ev.keyName = j.value("code", j.value("key", ""));

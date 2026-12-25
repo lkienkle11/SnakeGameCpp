@@ -45,9 +45,9 @@ cat > "${APP_DIR}/Contents/Info.plist" <<'EOF'
   <key>CFBundleIdentifier</key>
   <string>com.lkienkle11.snakearena</string>
   <key>CFBundleVersion</key>
-  <string>1.0.0</string>
+  <string>1.1.0</string>
   <key>CFBundleShortVersionString</key>
-  <string>1.0.0</string>
+  <string>1.1.0</string>
   <key>CFBundleExecutable</key>
   <string>SnakeArena</string>
   <key>CFBundlePackageType</key>
@@ -58,7 +58,7 @@ cat > "${APP_DIR}/Contents/Info.plist" <<'EOF'
 </plist>
 EOF
 
-OUT_DMG="${DIST_DIR}/SnakeArena-1.0.0-macos26-arm64.dmg"
+OUT_DMG="${DIST_DIR}/SnakeArena-1.1.0-macos26-arm64.dmg"
 rm -f "${OUT_DMG}"
-hdiutil create -volname "Snake Arena 1.0.0" -srcfolder "${APP_DIR}" -ov -format UDZO "${OUT_DMG}"
+hdiutil create -volname "Snake Arena 1.1.0" -srcfolder "${APP_DIR}" -ov -format UDZO "${OUT_DMG}"
 echo "Built macOS DMG: ${OUT_DMG}"

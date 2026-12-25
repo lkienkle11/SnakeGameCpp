@@ -23,6 +23,8 @@ int main(int argc, char** argv) {
             opts.assetsDir = argv[++i];
         } else if (arg == "--discovery-port" && i + 1 < argc) {
             opts.discoveryPort = static_cast<uint16_t>(std::atoi(argv[++i]));
+        } else if (arg == "--update-url" && i + 1 < argc) {
+            opts.updateUrl = argv[++i];
         }
     }
     snake::ui::App app(opts);

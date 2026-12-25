@@ -8,9 +8,11 @@
 #include "Core/SnakeEngine.hpp"
 #include "Core/Types.hpp"
 #include "Core/Utf8Utils.hpp"
+#include "Core/VersionInfo.hpp"
 #include "Network/P2PManager.hpp"
 #include "UI/Widgets.hpp"
 #include <SFML/Window/Keyboard.hpp>
+#include <httplib.h>
 
 #include <chrono>
 #include <filesystem>
@@ -351,4 +353,66 @@ TEST_CASE("TextInputState supports UTF-8 cursor navigation, Shift selection, Ctr
     CHECK(st.hasSelection());
     CHECK(ui::handleTextInputKey(st, static_cast<int>(K::Backspace), false, false));
     CHECK(st.value.empty());
+}
+
+TEST_CASE("VersionInfo parses semver, loads vi/en history, and async UpdateChecker hits local HTTP mock") {
+    Semver a = parseSemver("v1.1.0");
+    Semver b = parseSemver("v1.2.0");
+    Semver c = parseSemver("1.1.0");
+    REQUIRE(a.valid);
+    REQUIRE(b.valid);
+    REQUIRE(c.valid);
+    CHECK(compareSemver(a, b) < 0);
+    CHECK(compareSemver(b, a) > 0);
+    CHECK(compareSemver(a, c) == 0);
+
+    auto viEntries = loadVersionHistory("assets", "vi");
+    auto enEntries = loadVersionHistory("assets", "en");
+    REQUIRE(viEntries.size() >= 2);
+    REQUIRE(enEntries.size() >= 2);
+    CHECK(viEntries[0].version == "1.1.0");
+    CHECK(viEntries[0].title != enEntries[0].title);
+
+    auto relNew = parseGitHubReleaseJson(
+        R"({"tag_name":"v1.5.0","name":"Snake Arena v1.5.0","body":"Big update","html_url":"https://example.com/v1.5.0"})",
+        "1.1.0");
+    CHECK(relNew.checked);
+    CHECK_FALSE(relNew.fetchError);
+    CHECK(relNew.updateAvailable);
+    CHECK(relNew.latestVersion == "v1.5.0");
+
+    auto relSame = parseGitHubReleaseJson(R"({"tag_name":"v1.1.0"})", "1.1.0");
+    CHECK(relSame.checked);
+    CHECK_FALSE(relSame.updateAvailable);
+
+    auto tagsRes = parseGitLsRemoteTags("aaa\trefs/tags/v1.0.0\nbbb\trefs/tags/v2.0.1\n", "1.1.0");
+    CHECK(tagsRes.updateAvailable);
+    CHECK(tagsRes.latestVersion == "v2.0.1");
+
+    // Test async UpdateChecker against local httplib server
+    httplib::Server srv;
+    srv.Get("/latest", [](const httplib::Request&, httplib::Response& res) {
+        res.set_content(R"({"tag_name":"v9.9.9","name":"Snake 9.9.9","body":"Test notes","html_url":"https://example.com/9"})",
+                        "application/json");
+    });
+    int port = srv.bind_to_any_port("127.0.0.1");
+    REQUIRE(port > 0);
+    std::thread srvThread([&]() { srv.listen_after_bind(); });
+
+    UpdateChecker checker;
+    checker.startCheckAsync("http://127.0.0.1:" + std::to_string(port) + "/latest", "1.1.0");
+    for (int i = 0; i < 40; ++i) {
+        auto snap = checker.snapshot();
+        if (snap.checked && !snap.checking) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+    auto snap = checker.snapshot();
+    CHECK(snap.checked);
+    CHECK_FALSE(snap.checking);
+    CHECK_FALSE(snap.fetchError);
+    CHECK(snap.updateAvailable);
+    CHECK(snap.latestVersion == "v9.9.9");
+
+    srv.stop();
+    srvThread.join();
 }
