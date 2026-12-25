@@ -28,6 +28,17 @@ std::vector<VersionEntry> builtinVersionHistory(const std::string& lang) {
     if (isEn) {
         return {
             {
+                "1.2.0",
+                "2026-12-25",
+                "Version 1.2.0 - Cross-OS LAN P2P Fix & Clean Title",
+                {
+                    "Added active Host multicast/broadcast beaconing + UDP hole punching across Windows Public Wi-Fi, macOS, and Linux.",
+                    "Filtered 169.254.x.x APIPA and prioritized physical Wi-Fi/Ethernet IPs ahead of virtual WSL/VMware adapters.",
+                    "Extended LAN search timeout to 10s for firewall prompts, added NSLocalNetworkUsageDescription on macOS and Firewall rule in Windows Setup.",
+                    "Simplified window title to Snake Arena and removed OS labels from 2P lobby cards."
+                }
+            },
+            {
                 "1.1.0",
                 "2026-12-25",
                 "Version 1.1.0 - Version History, Update Checker & HUD Polish",
@@ -54,6 +65,17 @@ std::vector<VersionEntry> builtinVersionHistory(const std::string& lang) {
         };
     }
     return {
+        {
+            "1.2.0",
+            "2026-12-25",
+            "Phiên bản 1.2.0 - Sửa P2P đa nền tảng & Tối giản tiêu đề",
+            {
+                "Chủ phòng chủ động phát beacon multicast 239.255.77.88 + broadcast và UDP hole punching xuyên Windows Public Wi-Fi, macOS và Linux.",
+                "Lọc bỏ 169.254.x.x APIPA, ưu tiên IP Wi-Fi/LAN thật lên đầu thay vì card ảo WSL/VMware.",
+                "Tăng timeout tìm phòng LAN lên 10s, thêm NSLocalNetworkUsageDescription trên macOS và rule Firewall trong bộ cài đặt Windows.",
+                "Rút gọn tiêu đề cửa sổ thành Snake Arena và bỏ nhãn hệ điều hành ở thẻ sảnh chờ 2 người."
+            }
+        },
         {
             "1.1.0",
             "2026-12-25",

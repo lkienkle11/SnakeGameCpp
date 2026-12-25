@@ -1,6 +1,6 @@
 {
   "_meta": { "code": "vi", "name": "Tiếng Việt" },
-  "logo.subtitle": "CLASSIC 2D · SFML 3 EDITION",
+  "logo.subtitle": "CLASSIC 2D EDITION",
   "menu.start": "Bắt đầu",
   "menu.settings": "Cài đặt",
   "menu.about": "Thông tin chi tiết",
@@ -127,11 +127,14 @@
   "multi.join_placeholder": "Ví dụ: 482910",
   "multi.join_ip_placeholder": "IP đối phương (tùy chọn nếu khác subnet/router, VD: 192.168.1.15)",
   "multi.searching": "Đang tìm phòng trên mạng LAN...",
+  "multi.searching_time": "Đang tìm phòng trên mạng LAN... ({0}s / {1}s)",
+  "multi.firewall_hint": "Mẹo: Bấm Cho phép (Allow) ở Firewall hoặc nhập IP LAN chủ phòng ở ô trên.",
   "multi.join_btn": "Vào phòng",
 
   "lobby.title": "Phòng chờ 2 người chơi",
   "lobby.code": "Mã phòng: {0}",
   "lobby.lan_ip": "IP LAN: {0}",
+  "lobby.broadcasting": "Đang phát tín hiệu LAN · Cổng UDP {0}",
   "lobby.settings": "Cài đặt",
   "lobby.exit": "Thoát",
   "lobby.you_host": "BẠN (CHỦ PHÒNG)",

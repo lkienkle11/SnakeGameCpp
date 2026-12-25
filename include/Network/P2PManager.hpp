@@ -45,6 +45,8 @@ struct P2PSnapshot {
     bool opponentConnected = false;
     int myPingMs = 0;
     int opponentPingMs = 0;
+    int searchElapsedMs = 0;
+    int searchTimeoutMs = 10000;
     std::string errorMessage;
     MatchConfig lobbyConfig{};
     bool matchStarted = false;
@@ -55,10 +57,11 @@ struct P2PSnapshot {
 
 class P2PManager {
 public:
-    static constexpr int kProtocolVersion = 1;
+    static constexpr int kProtocolVersion = 2;
     static constexpr unsigned short kDiscoveryPortBase = 54000;
     static constexpr int kDiscoveryPortRange = 6;
     static constexpr int kMaxAllowedPingMs = 600;
+    static constexpr int kDefaultSearchTimeoutMs = 10000;
 
     static std::string currentPlatformName();
     static std::vector<std::string> getLocalIPv4Addresses();
@@ -78,7 +81,8 @@ public:
     bool joinRoom(const std::string& myName,
                   const std::string& roomCode,
                   uint16_t targetDiscoveryPort = 0,
-                  const std::string& optionalHostIp = "");
+                  const std::string& optionalHostIp = "",
+                  int searchTimeoutMs = kDefaultSearchTimeoutMs);
 
     void leaveRoom();
 

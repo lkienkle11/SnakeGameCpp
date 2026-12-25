@@ -198,7 +198,7 @@ int App::run() {
 
     sf::RenderWindow window;
     if (!opts_.headless) {
-        window.create(sf::VideoMode({W, H}), "Snake Arena - SFML 3", sf::Style::Default);
+        window.create(sf::VideoMode({W, H}), "Snake Arena", sf::Style::Default);
         sf::Image iconImg;
         if (iconImg.loadFromFile(opts_.assetsDir + "/icons/app_icon.png")) {
             window.setIcon(iconImg.getSize(), iconImg.getPixelsPtr());

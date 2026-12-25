@@ -198,12 +198,18 @@ TEST_CASE("P2P LAN Discovery, Join, Validation Errors (Dup Name, Full Room, >600
     // 1. Not found error when no host exists
     {
         P2PManager guest;
-        REQUIRE(guest.joinRoom("Guest", "123456", testDiscPort));
-        for (int i = 0; i < 40; ++i) {
+        REQUIRE(guest.joinRoom("Guest", "123456", testDiscPort, "", 1200));
+        for (int i = 0; i < 30; ++i) {
             if (guest.snapshot().status == P2PStatus::Error) break;
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
         CHECK(guest.snapshot().status == P2PStatus::Error);
+    }
+
+    // 1b. Filtered LAN IPv4 addresses never contain 127.x or 169.254.x.x APIPA
+    for (const auto& ip : P2PManager::getLocalIPv4Addresses()) {
+        CHECK(ip.rfind("127.", 0) != 0);
+        CHECK(ip.rfind("169.254.", 0) != 0);
     }
 
     // 2. Duplicate case-sensitive name rejected, different case accepted, 3rd player rejected as full
@@ -368,9 +374,9 @@ TEST_CASE("VersionInfo parses semver, loads vi/en history, and async UpdateCheck
 
     auto viEntries = loadVersionHistory("assets", "vi");
     auto enEntries = loadVersionHistory("assets", "en");
-    REQUIRE(viEntries.size() >= 2);
-    REQUIRE(enEntries.size() >= 2);
-    CHECK(viEntries[0].version == "1.1.0");
+    REQUIRE(viEntries.size() >= 3);
+    REQUIRE(enEntries.size() >= 3);
+    CHECK(viEntries[0].version == "1.2.0");
     CHECK(viEntries[0].title != enEntries[0].title);
 
     auto relNew = parseGitHubReleaseJson(

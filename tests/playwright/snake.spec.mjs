@@ -441,7 +441,7 @@ test.describe('Snake Arena C++ SFML 3 E2E Verification', () => {
         await sleep(100);
       }
       const stUpd = await getState(page);
-      expect(stUpd.appVersion).toBe('1.1.0');
+      expect(stUpd.appVersion).toBe('1.2.0');
       expect(stUpd.updateAvailable).toBeTruthy();
       expect(stUpd.latestVersion).toBe('v2.0.0');
       expect(stUpd.showUpdateModal).toBeTruthy();

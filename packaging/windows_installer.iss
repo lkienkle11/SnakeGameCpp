@@ -1,5 +1,5 @@
 #define AppName "Snake Arena"
-#define AppVersion "1.1.0"
+#define AppVersion "1.2.0"
 #define AppPublisher "Le Kien"
 #define AppURL "https://github.com/lkienkle11/SnakeGameCpp"
 #define AppExeName "SnakeGame.exe"
@@ -43,4 +43,10 @@ Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; IconFilename: "{app}\{#AppExeName}"; Tasks: desktopicon
 
 [Run]
+Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""Snake Arena (LAN UDP In)"" dir=in action=allow program=""{app}\{#AppExeName}"" protocol=UDP profile=any"; Flags: runhidden; Check: IsAdminInstallMode
+Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""Snake Arena (LAN UDP Out)"" dir=out action=allow program=""{app}\{#AppExeName}"" protocol=UDP profile=any"; Flags: runhidden; Check: IsAdminInstallMode
 Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(AppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+
+[UninstallRun]
+Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""Snake Arena (LAN UDP In)"""; Flags: runhidden; RunOnceId: "DelFwIn"; Check: IsAdminInstallMode
+Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""Snake Arena (LAN UDP Out)"""; Flags: runhidden; RunOnceId: "DelFwOut"; Check: IsAdminInstallMode

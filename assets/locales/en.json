@@ -1,6 +1,6 @@
 {
   "_meta": { "code": "en", "name": "English" },
-  "logo.subtitle": "CLASSIC 2D · SFML 3 EDITION",
+  "logo.subtitle": "CLASSIC 2D EDITION",
   "menu.start": "Start Game",
   "menu.settings": "Settings",
   "menu.about": "Game Details",
@@ -127,11 +127,14 @@
   "multi.join_placeholder": "e.g. 482910",
   "multi.join_ip_placeholder": "Host IP (optional if different subnet/VPN, e.g. 192.168.1.15)",
   "multi.searching": "Searching LAN for room...",
+  "multi.searching_time": "Searching LAN for room... ({0}s / {1}s)",
+  "multi.firewall_hint": "Tip: Allow Firewall access if prompted, or enter Host's LAN IP above.",
   "multi.join_btn": "Join Room",
 
   "lobby.title": "2-Player Room Lobby",
   "lobby.code": "Room Code: {0}",
   "lobby.lan_ip": "LAN IP: {0}",
+  "lobby.broadcasting": "Broadcasting on LAN · UDP Port {0}",
   "lobby.settings": "Settings",
   "lobby.exit": "Exit",
   "lobby.you_host": "YOU (HOST)",
