@@ -15,7 +15,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ilammy/msvc-dev-cmd@v1
-      - name: Configure & Build Windows (Win7+ target)
+      - name: Install Inno Setup 6 for Windows Setup Installer
+        shell: pwsh
+        run: choco install innosetup -y --no-progress
+      - name: Configure, Build & Package Windows (Win7+ Setup Installer & Portable ZIP)
         shell: pwsh
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DUSE_BUNDLED_SFML_SRC=ON -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
@@ -26,10 +29,12 @@ jobs:
           Copy-Item -Recurse assets dist/win-pkg/assets
           Compress-Archive -Path dist/win-pkg/* -DestinationPath dist/SnakeArena-1.1.0-win64-portable.zip -Force
           Copy-Item build/SnakeGame.exe dist/SnakeArena-1.1.0-win64.exe
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" packaging/windows_installer.iss
       - uses: actions/upload-artifact@v4
         with:
           name: windows-dist
           path: |
+            dist/SnakeArena-1.1.0-win64-setup.exe
             dist/SnakeArena-1.1.0-win64.exe
             dist/SnakeArena-1.1.0-win64-portable.zip
 
@@ -66,7 +71,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: macos-dist
-          path: dist/SnakeArena-1.1.0-macos*.dmg
+          path: |
+            dist/SnakeArena-1.1.0-macos*.dmg
+            dist/SnakeArena-1.1.0-macos*.pkg
 
   release:
     needs: [build-windows, build-linux, build-macos]

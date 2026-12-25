@@ -12,14 +12,14 @@
           "Thêm dialog Thông tin phiên bản (danh sách cuộn đầy đủ) hỗ trợ đa ngôn ngữ ngay trong Thông tin chi tiết.",
           "Thêm kiểm tra cập nhật chạy song song khi vào game và nút Check cập nhật lấy bản mới nhất từ GitHub.",
           "Tách hoàn toàn khung Điểm, Thời gian và Ping ra ngoài vùng bản đồ chơi ở cả 1 người và 2 người.",
-          "Bỏ dòng thông báo tự động lưu thừa trong màn hình Cài đặt.",
+          "Thêm bộ icon riêng cho app và bộ cài đặt (installer) riêng cho Windows (.exe setup), macOS (.pkg / .dmg) và Linux (.deb).",
           "Cập nhật README.md chi tiết hướng dẫn cài đặt & build cho Windows, macOS và Linux."
         ],
         "en": [
           "Added scrollable multi-language Version History dialog inside Game Details.",
           "Added non-blocking background GitHub Release update checker and Check for Updates button.",
           "Separated Score, Timer, and Ping HUD cards cleanly outside the game board in both 1P and 2P modes.",
-          "Removed redundant autosave notice label from the Settings screen.",
+          "Added custom application icons and dedicated installers for Windows (setup.exe), macOS (.pkg / .dmg), and Linux (.deb).",
           "Expanded README.md with complete installation and build guides for Windows, macOS, and Linux."
         ]
       }
