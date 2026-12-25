@@ -14,10 +14,11 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
       - name: Configure & Build Windows (Win7+ target)
         shell: pwsh
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DUSE_BUNDLED_SFML_SRC=ON
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DUSE_BUNDLED_SFML_SRC=ON -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
           cmake --build build -j 8
           .\build\snake_unit_tests.exe
           New-Item -ItemType Directory -Force -Path dist/win-pkg | Out-Null
@@ -36,15 +37,17 @@ jobs:
     runs-on: ubuntu-22.04
     container:
       image: ubuntu:20.04
+    env:
+      CC: gcc-10
+      CXX: g++-10
     steps:
       - name: Install Ubuntu 20.04 build dependencies & CMake 3.31
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y \
-            build-essential ninja-build git dpkg-dev pkg-config curl ca-certificates \
+            build-essential g++-10 ninja-build git dpkg-dev pkg-config curl ca-certificates \
             libx11-dev libxrandr-dev libxcursor-dev libxi-dev \
-            libgl1-mesa-dev libudev-dev libasound2-dev libflac-dev \
-            libvorbis-dev libogg-dev libfreetype6-dev
+            libgl1-mesa-dev libudev-dev libasound2-dev
           curl -sSL https://github.com/Kitware/CMake/releases/download/v3.31.4/cmake-3.31.4-linux-x86_64.tar.gz | tar -xz -C /usr/local --strip-components=1
       - uses: actions/checkout@v4
       - name: Build & Package .deb (Ubuntu 20.04 compatible)

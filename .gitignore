@@ -2,6 +2,7 @@
 build/
 dist/
 .tmp/
+third_party/sfml-src/
 *.exe
 !third_party/**/*.dll
 !bin/**/*.dll

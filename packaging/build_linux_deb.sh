@@ -11,7 +11,8 @@ rm -rf "${PKG_DIR}"
 
 cmake -S "${ROOT_DIR}" -B "${BUILD_DIR}" \
   -DCMAKE_BUILD_TYPE=Release \
-  -DUSE_BUNDLED_SFML_SRC=ON
+  -DUSE_BUNDLED_SFML_SRC=ON \
+  -DSFML_USE_SYSTEM_DEPS=OFF
 cmake --build "${BUILD_DIR}" -j"$(nproc)"
 
 "${BUILD_DIR}/snake_unit_tests"
