@@ -141,5 +141,13 @@ bash packaging/build_linux_deb.sh
 ---
 
 ## Version History
-- **`v1.1.0`** (`2026-12-25`): Added scrollable multi-language **Version History** modal, background non-blocking GitHub **Update Checker** + startup prompt, separated 1P/2P HUD & Ping cleanly outside the game board, removed redundant Settings autosave label, and expanded Windows/macOS/Linux `README.md`.
+- **`v1.1.0`** (`2026-12-25`): Added scrollable multi-language **Version History** modal, background non-blocking GitHub **Update Checker** + startup prompt, separated 1P/2P HUD & Ping cleanly outside the game board, removed redundant Settings autosave label, added app icons, dedicated 3-OS installers (`setup.exe`, `.pkg`/`.dmg`, `.deb`), and expanded Windows/macOS/Linux `README.md`.
 - **`v1.0.0`** (`2026-12-25`): Initial cross-platform release with C++17 + SFML 3.1.0, Hamiltonian-safe obstacles, 1P & serverless P2P 2P modes, i18n (`vi`/`en`), UTF-8 input editing (`Ctrl+A/C/V/X` & selection), first-launch name prompt, and automated `.exe`/`.deb`/`.dmg` CI releases.
+
+---
+
+## Original Design Prompt
+- **Notion Prompt**: https://app.notion.com/p/Prompt-thi-t-k-game-r-n-s-n-m-i-snake-440b898c625f804c984dc33346c5a413?source=copy_link
+
+> **Note:** This design prompt is written in **Vietnamese** (`Tiếng Việt`). If you want to read or reuse it in another language (English, Japanese, Korean, etc.), export or copy the prompt content from Notion and paste it into an AI chatbot such as **ChatGPT** or **Gemini** to translate it into your language.
+
