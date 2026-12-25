@@ -85,6 +85,16 @@ ln -s /Applications "${DMG_STAGE}/Applications"
 
 ARCH="$(uname -m)"
 OUT_DMG="${DIST_DIR}/SnakeArena-1.1.0-macos-${ARCH}.dmg"
-rm -f "${OUT_DMG}"
+OUT_PKG="${DIST_DIR}/SnakeArena-1.1.0-macos-${ARCH}.pkg"
+rm -f "${OUT_DMG}" "${OUT_PKG}"
+
 hdiutil create -volname "Snake Arena 1.1.0" -srcfolder "${DMG_STAGE}" -fs HFS+ -ov -format UDZO "${OUT_DMG}"
 echo "Built macOS DMG: ${OUT_DMG}"
+
+pkgbuild \
+  --component "${APP_DIR}" \
+  --install-location "/Applications" \
+  --identifier "com.lkienkle11.snakearena.pkg" \
+  --version "1.1.0" \
+  "${OUT_PKG}"
+echo "Built macOS PKG Installer: ${OUT_PKG}"

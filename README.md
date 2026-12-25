@@ -48,14 +48,14 @@ Features smooth 30/60 FPS rendering, Vietnamese & English localization (`vi` def
 Prebuilt binaries for all three platforms are published automatically on [GitHub Releases](https://github.com/lkienkle11/SnakeGameCpp/releases/latest).
 
 ### Windows (Windows 7 SP1 / 10 / 11 — x64)
-1. Download **`SnakeArena-1.1.0-win64-portable.zip`** (recommended, includes `assets/` fonts, locales & `versions.json`) or **`SnakeArena-1.1.0-win64.exe`**.
-2. Extract the `.zip` into any folder and double-click `SnakeGame.exe` (keep the `assets/` folder next to `SnakeGame.exe`).
+1. **Installer (Recommended)**: Download **`SnakeArena-1.1.0-win64-setup.exe`** and run the Setup Wizard (creates Start Menu & optional Desktop shortcuts + uninstaller, works for per-user or admin installs).
+2. **Portable**: Alternatively, download **`SnakeArena-1.1.0-win64-portable.zip`**, extract into any folder, and run `SnakeGame.exe` (keep `assets/` next to `SnakeGame.exe`).
 3. **Firewall / LAN P2P**: Allow `SnakeGame.exe` on **Private networks** if Windows Defender Firewall prompts so UDP LAN discovery (`54088`+) and P2P gameplay packets work between devices.
 4. **Saved Data**: Stored alongside the executable (or `--data-dir <path>`) in `setting.json`, `scores_1p.json`, and `online_history.json`.
 
-### macOS (macOS 14 / 15 / 26 — Apple Silicon arm64 `.dmg`)
-1. Download **`SnakeArena-1.1.0-macos26-arm64.dmg`**.
-2. Double-click the `.dmg` to mount it, then drag **Snake Arena.app** into `/Applications`.
+### macOS (Intel & Apple Silicon via Rosetta 2)
+1. **Installer Wizard (`.pkg`)**: Download **`SnakeArena-1.1.0-macos-x86_64.pkg`** and double-click to install **Snake Arena.app** directly into `/Applications`.
+2. **Disk Image (`.dmg`)**: Alternatively, download **`SnakeArena-1.1.0-macos-x86_64.dmg`**, open it, and drag **Snake Arena.app** onto the **Applications** shortcut inside the window.
 3. **First Launch (Unsigned Open-Source Build)**: If macOS Gatekeeper warns that the app is from an unidentified developer:
    - Right-click **Snake Arena.app** → **Open** (or **System Settings → Privacy & Security → Open Anyway**), **or** run in Terminal:
      ```bash
