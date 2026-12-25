@@ -108,7 +108,8 @@ private:
                    bool isSpectating,
                    float dt);
     void drawGameplayHud(sf::RenderTarget& target,
-                         sf::FloatRect boardArea,
+                         float headerTop,
+                         float headerH,
                          int myScore,
                          bool showOpp,
                          int oppScore,
@@ -117,7 +118,8 @@ private:
                          bool timed,
                          float remSec,
                          bool showPing,
-                         int pingMs);
+                         int pingMs,
+                         const std::string& statusBadge);
     void spawnEatParticles(sf::FloatRect boardArea, const SnakeEngine& eng, Vec2i cell, const std::string& popLabel);
 
     void saveSettingsNow();

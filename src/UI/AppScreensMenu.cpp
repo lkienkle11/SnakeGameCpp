@@ -135,8 +135,6 @@ void App::renderSettings(sf::RenderTarget& target, float dt) {
     float innerW = card.size.x - 56.0f;
 
     text_.draw(target, tr("settings.title"), {x, y}, 22, theme::TextPrimary, true);
-    text_.draw(target, tr("settings.autosave"),
-               {x + innerW, y + 4.0f}, 13, theme::EmeraldBright, true, TextAlign::Right);
 
     const std::string tabLabels[4] = {
         tr("settings.tab.profile"), tr("settings.tab.display"),

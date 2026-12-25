@@ -20,6 +20,27 @@ std::string formatTimeMmSs(float seconds) {
     return std::string(buf);
 }
 
+struct GameplayLayout {
+    float headerTop = 12.0f;
+    float headerH = 74.0f;
+    sf::FloatRect boardArea;
+};
+
+GameplayLayout computeGameplayLayout(bool is2P, bool timed, float winW, float winH) {
+    GameplayLayout lay;
+    lay.headerTop = 12.0f;
+    if (is2P) {
+        lay.headerH = timed ? 94.0f : 68.0f;
+    } else {
+        lay.headerH = timed ? 70.0f : 44.0f;
+    }
+    float boardTop = lay.headerTop + lay.headerH + 14.0f;
+    float bottomReserve = is2P ? 50.0f : 18.0f;
+    float boardH = std::max(140.0f, winH - boardTop - bottomReserve);
+    lay.boardArea = {{24.0f, boardTop}, {std::max(200.0f, winW - 48.0f), boardH}};
+    return lay;
+}
+
 } // namespace
 
 void App::startSinglePlayerMatch() {
@@ -211,7 +232,8 @@ void App::drawBoard(sf::RenderTarget& target,
 }
 
 void App::drawGameplayHud(sf::RenderTarget& target,
-                          sf::FloatRect boardArea,
+                          float headerTop,
+                          float headerH,
                           int myScore,
                           bool showOpp,
                           int oppScore,
@@ -220,38 +242,49 @@ void App::drawGameplayHud(sf::RenderTarget& target,
                           bool timed,
                           float remSec,
                           bool showPing,
-                          int pingMs) {
-    float boxW = showOpp ? 245.0f : 195.0f;
-    float boxH = 38.0f + (showOpp ? 28.0f : 0.0f) + (timed ? 28.0f : 0.0f);
-    float bx = (settings_.scorePosition == ScorePosition::TopLeft)
-                   ? (boardArea.position.x + 12.0f)
-                   : (boardArea.position.x + boardArea.size.x - boxW - 12.0f);
-    float by = boardArea.position.y + 12.0f;
+                          int pingMs,
+                          const std::string& statusBadge) {
+    const float marginX = 24.0f;
+    const float barW = std::max(200.0f, windowW_ - marginX * 2.0f);
+    sf::FloatRect barRect{{marginX, headerTop}, {barW, headerH}};
+    drawRoundedRect(target, barRect, 14.0f, sf::Color(15, 23, 42, 235), theme::BorderSubtle, 1.2f);
 
-    sf::FloatRect hudRect{{bx, by}, {boxW, boxH}};
-    drawRoundedRect(target, hudRect, 12.0f, sf::Color(11, 17, 32, 215), theme::BorderStrong, 1.2f);
+    bool leftHud = (settings_.scorePosition == ScorePosition::TopLeft);
+    float padX = 18.0f;
+    float scoreX = leftHud ? (barRect.position.x + padX) : (barRect.position.x + barRect.size.x - padX);
+    TextAlign scoreAlign = leftHud ? TextAlign::Left : TextAlign::Right;
 
-    float ty = by + 10.0f;
+    float ty = headerTop + 10.0f;
     std::string myLabel = (showOpp ? trFmt("hud.you", {std::to_string(myScore)})
                                    : trFmt("hud.score", {std::to_string(myScore)})) +
                           (myStopped ? tr("hud.stopped") : "");
-    text_.draw(target, myLabel, {bx + 14.0f, ty}, 16, toSf(settings_.scoreColor), true);
-    ty += 28.0f;
+    text_.draw(target, myLabel, {scoreX, ty}, 16, toSf(settings_.scoreColor), true, scoreAlign);
+    ty += 25.0f;
 
     if (showOpp) {
         std::string oppLabel = trFmt("hud.opp", {std::to_string(oppScore)}) +
                                (oppStopped ? tr("hud.stopped") : "");
-        text_.draw(target, oppLabel, {bx + 14.0f, ty}, 15, theme::Sky, true);
-        ty += 28.0f;
+        text_.draw(target, oppLabel, {scoreX, ty}, 15, theme::Sky, true, scoreAlign);
+        ty += 25.0f;
     }
 
     if (timed) {
-        text_.draw(target, trFmt("hud.time", {formatTimeMmSs(remSec)}), {bx + 14.0f, ty}, 15, toSf(settings_.timerColor), true);
+        text_.draw(target, trFmt("hud.time", {formatTimeMmSs(remSec)}), {scoreX, ty}, 15, toSf(settings_.timerColor), true, scoreAlign);
+    }
+
+    // Opposite side of the header bar: clean player/mode label (no clutter, balanced layout)
+    if (!statusBadge.empty()) {
+        float badgeX = leftHud ? (barRect.position.x + barRect.size.x - padX) : (barRect.position.x + padX);
+        TextAlign badgeAlign = leftHud ? TextAlign::Right : TextAlign::Left;
+        float badgeY = headerTop + (headerH - 18.0f) * 0.5f;
+        std::string fitted = text_.ellipsize(statusBadge, 14, std::max(120.0f, barW - 290.0f), true);
+        sf::Color badgeCol = spectating2P_ ? theme::Sky : theme::TextSecondary;
+        text_.draw(target, fitted, {badgeX, badgeY}, 14, badgeCol, true, badgeAlign);
     }
 
     if (showPing) {
-        sf::FloatRect pingRect{{boardArea.position.x + 12.0f, boardArea.position.y + boardArea.size.y - 42.0f}, {96.0f, 30.0f}};
-        drawRoundedRect(target, pingRect, 8.0f, sf::Color(11, 17, 32, 215), theme::BorderSubtle, 1.0f);
+        sf::FloatRect pingRect{{marginX, windowH_ - 42.0f}, {96.0f, 30.0f}};
+        drawRoundedRect(target, pingRect, 8.0f, sf::Color(15, 23, 42, 230), theme::BorderSubtle, 1.0f);
         text_.draw(target, std::to_string(pingMs) + " ms",
                    {pingRect.position.x + 48.0f, pingRect.position.y + 5.0f},
                    14, sf::Color(34, 197, 94), true, TextAlign::Center);
@@ -259,7 +292,9 @@ void App::drawGameplayHud(sf::RenderTarget& target,
 }
 
 void App::renderGameplay1P(sf::RenderTarget& target, float dt) {
-    sf::FloatRect boardArea{{24.0f, 20.0f}, {windowW_ - 48.0f, windowH_ - 40.0f}};
+    bool timed = (engine1P_.config().timeMode == TimeMode::Timed);
+    GameplayLayout lay = computeGameplayLayout(false, timed, windowW_, windowH_);
+    sf::FloatRect boardArea = lay.boardArea;
 
     StepEvents ev = engine1P_.update(dt);
     if (ev.moved) sound_.playMove();
@@ -279,16 +314,18 @@ void App::renderGameplay1P(sf::RenderTarget& target, float dt) {
 
     drawBoard(target, engine1P_, boardArea, false, dt);
     drawGameplayHud(target,
-                    boardArea,
+                    lay.headerTop,
+                    lay.headerH,
                     engine1P_.score(),
                     false,
                     0,
                     false,
                     false,
-                    engine1P_.config().timeMode == TimeMode::Timed,
+                    timed,
                     engine1P_.remainingSeconds(),
                     false,
-                    0);
+                    0,
+                    settings_.ingameName);
 
     if (engine1P_.isFinished()) {
         if (!result1PRecorded_) {
@@ -370,8 +407,10 @@ void App::renderSingleResult(sf::RenderTarget& target, float dt) {
 }
 
 void App::renderGameplay2P(sf::RenderTarget& target, float dt) {
-    sf::FloatRect boardArea{{24.0f, 20.0f}, {windowW_ - 48.0f, windowH_ - 40.0f}};
     auto snap = p2p_.snapshot();
+    bool timed = (engine2P_.config().timeMode == TimeMode::Timed);
+    GameplayLayout lay = computeGameplayLayout(true, timed, windowW_, windowH_);
+    sf::FloatRect boardArea = lay.boardArea;
 
     if (!engine2P_.isFinished()) {
         StepEvents ev = engine2P_.update(dt);
@@ -416,22 +455,22 @@ void App::renderGameplay2P(sf::RenderTarget& target, float dt) {
                                                                  : engine2P_.remainingSeconds();
     int displayPing = spectating2P_ ? snap.opponentPingMs : snap.myPingMs;
 
+    std::string badge = spectating2P_
+                            ? trFmt("hud.spectating", {snap.opponentName})
+                            : (snap.myName + "  vs  " + snap.opponentName);
     drawGameplayHud(target,
-                    boardArea,
+                    lay.headerTop,
+                    lay.headerH,
                     engine2P_.score(),
                     true,
                     oppScore,
                     myDone && spectating2P_,
                     oppDone && !spectating2P_,
-                    engine2P_.config().timeMode == TimeMode::Timed,
+                    timed,
                     displayRemSec,
                     true,
-                    displayPing);
-
-    if (spectating2P_) {
-        text_.draw(target, trFmt("hud.spectating", {snap.opponentName}),
-                   {windowW_ * 0.5f, 26.0f}, 15, theme::Sky, true, TextAlign::Center);
-    }
+                    displayPing,
+                    badge);
 
     bool someoneWon = (engine2P_.outcome() == GameOutcome::Won) ||
                       (snap.remoteState.valid && snap.remoteState.outcome == GameOutcome::Won);
