@@ -28,6 +28,17 @@ std::vector<VersionEntry> builtinVersionHistory(const std::string& lang) {
     if (isEn) {
         return {
             {
+                "1.3.0",
+                "2026-12-25",
+                "Version 1.3.0 - Update Checker Fix & CI/CD E2E Gate",
+                {
+                    "Fixed crash/network error when GitHub Releases API returns null body/name fields (affected Windows, macOS, and Linux).",
+                    "Added fallback update resolution via GitHub latest release redirect URL and git tags when API rate-limited.",
+                    "Prompt update dialog automatically right at startup across menus when a newer release exists.",
+                    "Added GitHub Actions CI test pipeline running C++ unit tests, 2-process P2P tests, Playwright E2E, and .deb checks."
+                }
+            },
+            {
                 "1.2.0",
                 "2026-12-25",
                 "Version 1.2.0 - Cross-OS LAN P2P Fix & Clean Title",
@@ -65,6 +76,17 @@ std::vector<VersionEntry> builtinVersionHistory(const std::string& lang) {
         };
     }
     return {
+        {
+            "1.3.0",
+            "2026-12-25",
+            "Phiên bản 1.3.0 - Sửa lỗi Check cập nhật đa HĐH & CI/CD Test",
+            {
+                "Sửa lỗi parsing JSON khi GitHub Releases API trả về body/name = null (gây lỗi trên cả Windows, macOS và Linux).",
+                "Thêm fallback kiểm tra qua redirect /releases/latest và git tags nếu GitHub API bị rate-limit.",
+                "Tự động bật dialog Cập nhật ngay khi phát hiện phiên bản mới ở bất kỳ màn hình menu nào lúc vào game.",
+                "Bổ sung job test tự động trên GitHub Actions CI/CD (unit tests, P2P 2 tiến trình, Playwright E2E, kiểm tra .deb)."
+            }
+        },
         {
             "1.2.0",
             "2026-12-25",
@@ -200,7 +222,7 @@ std::string fetchHttpsWinHttp(const std::string& host, int port, const std::stri
 
     DWORD tls = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
     WinHttpSetOption(hSession, WINHTTP_OPTION_SECURE_PROTOCOLS, &tls, sizeof(tls));
-    WinHttpSetTimeouts(hSession, 3000, 3000, 4000, 4000);
+    WinHttpSetTimeouts(hSession, 3000, 3000, 5000, 5000);
 
     std::wstring wHost = toWide(host);
     std::wstring wPath = toWide(path);
@@ -239,6 +261,55 @@ std::string fetchHttpsWinHttp(const std::string& host, int port, const std::stri
     }
     WinHttpCloseHandle(hSession);
     return body;
+}
+
+std::string fetchHttpsWinHttpRedirectLocation(const std::string& host, int port, const std::string& path) {
+    std::string location;
+    HINTERNET hSession = WinHttpOpen(L"SnakeArena/1.3",
+                                     WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                                     WINHTTP_NO_PROXY_NAME,
+                                     WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!hSession) return location;
+
+    DWORD tls = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
+    WinHttpSetOption(hSession, WINHTTP_OPTION_SECURE_PROTOCOLS, &tls, sizeof(tls));
+    WinHttpSetTimeouts(hSession, 3000, 3000, 5000, 5000);
+
+    std::wstring wHost = toWide(host);
+    std::wstring wPath = toWide(path);
+    HINTERNET hConnect = WinHttpConnect(hSession, wHost.c_str(), static_cast<INTERNET_PORT>(port), 0);
+    if (hConnect) {
+        HINTERNET hRequest = WinHttpOpenRequest(hConnect, L"GET", wPath.c_str(),
+                                                nullptr, WINHTTP_NO_REFERER,
+                                                WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                                WINHTTP_FLAG_SECURE);
+        if (hRequest) {
+            DWORD disableRedir = WINHTTP_DISABLE_REDIRECTS;
+            WinHttpSetOption(hRequest, WINHTTP_OPTION_DISABLE_FEATURE, &disableRedir, sizeof(disableRedir));
+            BOOL ok = WinHttpSendRequest(hRequest, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
+                                         WINHTTP_NO_REQUEST_DATA, 0, 0, 0);
+            if (ok && WinHttpReceiveResponse(hRequest, nullptr)) {
+                DWORD bufSize = 0;
+                WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_LOCATION, WINHTTP_HEADER_NAME_BY_INDEX,
+                                    nullptr, &bufSize, WINHTTP_NO_HEADER_INDEX);
+                if (GetLastError() == ERROR_INSUFFICIENT_BUFFER && bufSize > 0) {
+                    std::wstring wLoc(bufSize / sizeof(wchar_t), L'\0');
+                    if (WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_LOCATION, WINHTTP_HEADER_NAME_BY_INDEX,
+                                            wLoc.data(), &bufSize, WINHTTP_NO_HEADER_INDEX)) {
+                        int utf8Len = WideCharToMultiByte(CP_UTF8, 0, wLoc.c_str(), -1, nullptr, 0, nullptr, nullptr);
+                        if (utf8Len > 1) {
+                            location.assign(utf8Len - 1, '\0');
+                            WideCharToMultiByte(CP_UTF8, 0, wLoc.c_str(), -1, location.data(), utf8Len, nullptr, nullptr);
+                        }
+                    }
+                }
+            }
+            WinHttpCloseHandle(hRequest);
+        }
+        WinHttpCloseHandle(hConnect);
+    }
+    WinHttpCloseHandle(hSession);
+    return location;
 }
 #else
 std::string runShellCapture(const std::string& cmd) {
@@ -335,6 +406,14 @@ std::vector<VersionEntry> loadVersionHistory(const std::string& assetsDir, const
     }
 }
 
+static std::string safeJsonStr(const nlohmann::json& j, const char* key, const std::string& def = "") {
+    auto it = j.find(key);
+    if (it != j.end() && it->is_string()) {
+        return it->get<std::string>();
+    }
+    return def;
+}
+
 UpdateCheckResult parseGitHubReleaseJson(const std::string& jsonStr,
                                          const std::string& currentVersion) {
     UpdateCheckResult res;
@@ -346,7 +425,7 @@ UpdateCheckResult parseGitHubReleaseJson(const std::string& jsonStr,
     }
     try {
         auto j = nlohmann::json::parse(jsonStr);
-        std::string tag = j.value("tag_name", "");
+        std::string tag = safeJsonStr(j, "tag_name");
         if (tag.empty()) {
             res.fetchError = true;
             return res;
@@ -358,15 +437,48 @@ UpdateCheckResult parseGitHubReleaseJson(const std::string& jsonStr,
             return res;
         }
         res.latestVersion = (tag[0] == 'v' || tag[0] == 'V') ? tag : ("v" + tag);
-        res.releaseName = j.value("name", res.latestVersion);
-        res.releaseNotes = j.value("body", "");
-        res.releaseUrl = j.value("html_url", std::string(kGithubReleasesUrl));
+        res.releaseName = safeJsonStr(j, "name", res.latestVersion);
+        if (res.releaseName.empty()) res.releaseName = res.latestVersion;
+        res.releaseNotes = safeJsonStr(j, "body", "");
+        res.releaseUrl = safeJsonStr(j, "html_url", std::string(kGithubReleasesUrl));
+        if (res.releaseUrl.empty()) res.releaseUrl = kGithubReleasesUrl;
         res.updateAvailable = (compareSemver(remoteSv, curSv) > 0);
         return res;
     } catch (...) {
         res.fetchError = true;
         return res;
     }
+}
+
+UpdateCheckResult parseReleaseRedirectUrl(const std::string& redirectUrl,
+                                          const std::string& currentVersion) {
+    UpdateCheckResult res;
+    res.checked = true;
+    res.releaseUrl = kGithubReleasesUrl;
+    if (redirectUrl.empty()) {
+        res.fetchError = true;
+        return res;
+    }
+    size_t pos = redirectUrl.find("/releases/tag/");
+    if (pos == std::string::npos) {
+        res.fetchError = true;
+        return res;
+    }
+    std::string tag = redirectUrl.substr(pos + 14);
+    while (!tag.empty() && (tag.back() == '\r' || tag.back() == '\n' || tag.back() == '/' || tag.back() == ' ')) {
+        tag.pop_back();
+    }
+    Semver remoteSv = parseSemver(tag);
+    Semver curSv = parseSemver(currentVersion);
+    if (!remoteSv.valid || !curSv.valid) {
+        res.fetchError = true;
+        return res;
+    }
+    res.latestVersion = (tag[0] == 'v' || tag[0] == 'V') ? tag : ("v" + tag);
+    res.releaseName = "Snake Arena " + res.latestVersion;
+    res.releaseUrl = redirectUrl;
+    res.updateAvailable = (compareSemver(remoteSv, curSv) > 0);
+    return res;
 }
 
 UpdateCheckResult parseGitLsRemoteTags(const std::string& lsRemoteOut,
@@ -456,13 +568,23 @@ void UpdateChecker::startCheckAsync(const std::string& overrideUrl,
 #ifdef _WIN32
                 std::string body = fetchHttpsWinHttp(host, port, path);
                 next = parseGitHubReleaseJson(body, curVer);
+                if (next.fetchError) {
+                    std::string redir = fetchHttpsWinHttpRedirectLocation(
+                        "github.com", 443, "/lkienkle11/SnakeGameCpp/releases/latest");
+                    next = parseReleaseRedirectUrl(redir, curVer);
+                }
 #else
-                std::string cmd = "curl -fsSL --max-time 4 -H \"Accept: application/vnd.github+json\" "
+                std::string cmd = "curl -fsSL --max-time 5 -H \"Accept: application/vnd.github+json\" "
                                   "-H \"User-Agent: SnakeArena\" \"" + targetUrl + "\" 2>/dev/null";
                 std::string body = runShellCapture(cmd);
-                if (!body.empty()) {
-                    next = parseGitHubReleaseJson(body, curVer);
-                } else {
+                next = parseGitHubReleaseJson(body, curVer);
+                if (next.fetchError) {
+                    std::string effUrl = runShellCapture(
+                        std::string("curl -fsSL -o /dev/null -w \"%{url_effective}\" --max-time 5 \"") +
+                        kGithubReleasesUrl + "\" 2>/dev/null");
+                    next = parseReleaseRedirectUrl(effUrl, curVer);
+                }
+                if (next.fetchError) {
                     std::string tags = runShellCapture(
                         std::string("git ls-remote --tags --refs \"") + kGithubRepoUrl + ".git\" 2>/dev/null");
                     next = parseGitLsRemoteTags(tags, curVer);

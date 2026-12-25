@@ -1,0 +1,32 @@
+name: Manual E2E UI Tests (Playwright)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  e2e-windows:
+    name: Playwright E2E UI Verification (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Configure & Build Windows
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DUSE_BUNDLED_SFML_SRC=ON -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+          cmake --build build --target SnakeGame -j 8
+          Copy-Item -Recurse -Force assets build/assets
+      - name: Install Playwright & Run E2E UI Tests
+        shell: pwsh
+        run: |
+          npm ci
+          npx playwright install chromium
+          npx playwright test --config=tests/playwright/playwright.config.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: playwright-e2e-artifacts
+          path: tests/playwright/artifacts
