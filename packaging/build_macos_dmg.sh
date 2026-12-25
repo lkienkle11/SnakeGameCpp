@@ -23,6 +23,22 @@ mkdir -p "${APP_DIR}/Contents/MacOS" \
 cp "${BUILD_DIR}/SnakeGame" "${APP_DIR}/Contents/MacOS/SnakeGameBin"
 cp -r "${ROOT_DIR}/assets" "${APP_DIR}/Contents/Resources/assets"
 
+# Build macOS .icns icon from 512x512 PNG via sips + iconutil
+ICONSET_DIR="${ROOT_DIR}/.tmp/SnakeArena.iconset"
+rm -rf "${ICONSET_DIR}"
+mkdir -p "${ICONSET_DIR}"
+SRC_ICON="${ROOT_DIR}/assets/icons/app_icon_512.png"
+sips -z 16 16     "${SRC_ICON}" --out "${ICONSET_DIR}/icon_16x16.png" >/dev/null
+sips -z 32 32     "${SRC_ICON}" --out "${ICONSET_DIR}/icon_16x16@2x.png" >/dev/null
+sips -z 32 32     "${SRC_ICON}" --out "${ICONSET_DIR}/icon_32x32.png" >/dev/null
+sips -z 64 64     "${SRC_ICON}" --out "${ICONSET_DIR}/icon_32x32@2x.png" >/dev/null
+sips -z 128 128   "${SRC_ICON}" --out "${ICONSET_DIR}/icon_128x128.png" >/dev/null
+sips -z 256 256   "${SRC_ICON}" --out "${ICONSET_DIR}/icon_128x128@2x.png" >/dev/null
+sips -z 256 256   "${SRC_ICON}" --out "${ICONSET_DIR}/icon_256x256.png" >/dev/null
+sips -z 512 512   "${SRC_ICON}" --out "${ICONSET_DIR}/icon_256x256@2x.png" >/dev/null
+sips -z 512 512   "${SRC_ICON}" --out "${ICONSET_DIR}/icon_512x512.png" >/dev/null
+iconutil -c icns "${ICONSET_DIR}" -o "${APP_DIR}/Contents/Resources/SnakeArena.icns"
+
 cat > "${APP_DIR}/Contents/MacOS/SnakeArena" <<'EOF'
 #!/usr/bin/env bash
 DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -49,6 +65,8 @@ cat > "${APP_DIR}/Contents/Info.plist" <<'EOF'
   <key>CFBundleShortVersionString</key>
   <string>1.1.0</string>
   <key>CFBundleExecutable</key>
+  <string>SnakeArena</string>
+  <key>CFBundleIconFile</key>
   <string>SnakeArena</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>

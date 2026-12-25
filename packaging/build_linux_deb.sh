@@ -20,10 +20,14 @@ cmake --build "${BUILD_DIR}" -j"$(nproc)"
 mkdir -p "${PKG_DIR}/DEBIAN" \
          "${PKG_DIR}/usr/local/bin" \
          "${PKG_DIR}/usr/local/share/snake-arena" \
-         "${PKG_DIR}/usr/share/applications"
+         "${PKG_DIR}/usr/share/applications" \
+         "${PKG_DIR}/usr/share/icons/hicolor/256x256/apps" \
+         "${PKG_DIR}/usr/share/icons/hicolor/512x512/apps"
 
 cp "${BUILD_DIR}/SnakeGame" "${PKG_DIR}/usr/local/share/snake-arena/SnakeGame"
 cp -r "${ROOT_DIR}/assets" "${PKG_DIR}/usr/local/share/snake-arena/assets"
+cp "${ROOT_DIR}/assets/icons/app_icon.png" "${PKG_DIR}/usr/share/icons/hicolor/256x256/apps/snake-arena.png"
+cp "${ROOT_DIR}/assets/icons/app_icon_512.png" "${PKG_DIR}/usr/share/icons/hicolor/512x512/apps/snake-arena.png"
 
 cat > "${PKG_DIR}/usr/local/bin/snake-arena" <<'EOF'
 #!/usr/bin/env bash
@@ -41,6 +45,7 @@ Type=Application
 Name=Snake Arena
 Comment=Modern 2D Snake Game with LAN P2P Multiplayer
 Exec=/usr/local/bin/snake-arena
+Icon=snake-arena
 Terminal=false
 Categories=Game;ArcadeGame;
 EOF
