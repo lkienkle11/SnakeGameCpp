@@ -83,7 +83,8 @@ codesign --verify --deep --strict --verbose=2 "${APP_DIR}"
 # Add Applications drag-and-drop shortcut alongside Snake Arena.app in DMG
 ln -s /Applications "${DMG_STAGE}/Applications"
 
-OUT_DMG="${DIST_DIR}/SnakeArena-1.1.0-macos26-arm64.dmg"
+ARCH="$(uname -m)"
+OUT_DMG="${DIST_DIR}/SnakeArena-1.1.0-macos-${ARCH}.dmg"
 rm -f "${OUT_DMG}"
 hdiutil create -volname "Snake Arena 1.1.0" -srcfolder "${DMG_STAGE}" -fs HFS+ -ov -format UDZO "${OUT_DMG}"
 echo "Built macOS DMG: ${OUT_DMG}"

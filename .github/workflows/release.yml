@@ -58,10 +58,10 @@ jobs:
           path: dist/SnakeArena-1.1.0-linux-*.deb
 
   build-macos:
-    runs-on: macos-26
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
-      - name: Build & Package .dmg (macOS 26 arm64)
+      - name: Build & Package .dmg (macOS Intel x86_64)
         run: bash packaging/build_macos_dmg.sh
       - uses: actions/upload-artifact@v4
         with:
