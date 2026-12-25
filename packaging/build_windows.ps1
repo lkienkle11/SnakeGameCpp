@@ -25,11 +25,11 @@ Copy-Item (Join-Path $BuildDir "*.dll") $WinBundle -Force
 Copy-Item (Join-Path $BuildDir "assets") $WinBundle -Recurse -Force
 
 # Also create single-file zip and self-extracting installer .exe if 7z SFX or IExpress is available
-$ZipOut = Join-Path $DistDir "SnakeArena-1.0.0-win64-portable.zip"
+$ZipOut = Join-Path $DistDir "SnakeArena-1.1.0-win64-portable.zip"
 if (Test-Path $ZipOut) { Remove-Item $ZipOut -Force }
 Compress-Archive -Path (Join-Path $WinBundle "*") -DestinationPath $ZipOut -Force
 
-$ExeOut = Join-Path $DistDir "SnakeArena-1.0.0-win64.exe"
+$ExeOut = Join-Path $DistDir "SnakeArena-1.1.0-win64.exe"
 Copy-Item (Join-Path $BuildDir "SnakeGame.exe") $ExeOut -Force
 
 Write-Output "Windows build staged at: $WinBundle"

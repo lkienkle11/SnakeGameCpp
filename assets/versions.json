@@ -1,0 +1,52 @@
+{
+  "versions": [
+    {
+      "version": "1.1.0",
+      "date": "2026-12-25",
+      "titles": {
+        "vi": "v1.1.0 — Lịch sử phiên bản, Kiểm tra cập nhật & Tối ưu HUD",
+        "en": "v1.1.0 — Version History, Update Checker & HUD Polish"
+      },
+      "notes": {
+        "vi": [
+          "Thêm dialog Thông tin phiên bản (danh sách cuộn đầy đủ) hỗ trợ đa ngôn ngữ ngay trong Thông tin chi tiết.",
+          "Thêm kiểm tra cập nhật chạy song song khi vào game và nút Check cập nhật lấy bản mới nhất từ GitHub.",
+          "Tách hoàn toàn khung Điểm, Thời gian và Ping ra ngoài vùng bản đồ chơi ở cả 1 người và 2 người.",
+          "Bỏ dòng thông báo tự động lưu thừa trong màn hình Cài đặt.",
+          "Cập nhật README.md chi tiết hướng dẫn cài đặt & build cho Windows, macOS và Linux."
+        ],
+        "en": [
+          "Added scrollable multi-language Version History dialog inside Game Details.",
+          "Added non-blocking background GitHub Release update checker and Check for Updates button.",
+          "Separated Score, Timer, and Ping HUD cards cleanly outside the game board in both 1P and 2P modes.",
+          "Removed redundant autosave notice label from the Settings screen.",
+          "Expanded README.md with complete installation and build guides for Windows, macOS, and Linux."
+        ]
+      }
+    },
+    {
+      "version": "1.0.0",
+      "date": "2026-12-25",
+      "titles": {
+        "vi": "v1.0.0 — Phát hành đa nền tảng đầu tiên (Windows, Linux, macOS)",
+        "en": "v1.0.0 — Initial Cross-Platform Release (Windows, Linux, macOS)"
+      },
+      "notes": {
+        "vi": [
+          "Hoàn thiện game Rắn săn mồi 2D mượt mà với C++17 & SFML 3.1.0, hỗ trợ 30/60 FPS, hiệu ứng & âm thanh.",
+          "Chế độ 1 người chơi: Có/Không thời gian, Thời gian Level/Custom, Mồi thường/Đặc biệt, Top 5 BXH (không lưu điểm 0).",
+          "Chế độ 2 người chơi LAN/WiFi P2P không máy chủ: mã phòng 6 chữ số, check trùng tên UTF-8, chặn ping > 600ms, Quan sát đối phương.",
+          "Thuật toán tạo vật cản bảo toàn chu trình Hamilton giúp rắn luôn ăn hết được toàn bộ ô trống trên map.",
+          "Hỗ trợ đầy đủ Ctrl+A/C/V/X, bôi đen nhập liệu UTF-8 và hỏi tên ingame ngay lần đầu mở game."
+        ],
+        "en": [
+          "Complete 2D Snake Arena gameplay built with C++17 & SFML 3.1.0, supporting 30/60 FPS, visual juice & audio.",
+          "Single Player modes: Timed/Untimed, Level/Custom timer, Normal/Special food, Top 5 leaderboard (skipping zero scores).",
+          "Serverless LAN/WiFi P2P 2-Player mode: 6-digit room code, UTF-8 name check, >600ms ping guard, Spectator view.",
+          "Hamiltonian-cycle-preserving obstacle generation ensuring every map remains 100% solvable.",
+          "Full UTF-8 text input editing (Ctrl+A/C/V/X, selection) and first-launch ingame name prompt."
+        ]
+      }
+    }
+  ]
+}
