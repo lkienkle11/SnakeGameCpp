@@ -4,10 +4,11 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="${ROOT_DIR}/.tmp/macos-build"
 DIST_DIR="${ROOT_DIR}/dist"
-APP_DIR="${ROOT_DIR}/.tmp/SnakeArena.app"
+DMG_STAGE="${ROOT_DIR}/.tmp/dmg-stage"
+APP_DIR="${DMG_STAGE}/Snake Arena.app"
 
 mkdir -p "${BUILD_DIR}" "${DIST_DIR}"
-rm -rf "${APP_DIR}"
+rm -rf "${DMG_STAGE}"
 
 cmake -S "${ROOT_DIR}" -B "${BUILD_DIR}" \
   -DCMAKE_BUILD_TYPE=Release \
@@ -20,34 +21,28 @@ cmake --build "${BUILD_DIR}" -j"$(sysctl -n hw.ncpu)"
 mkdir -p "${APP_DIR}/Contents/MacOS" \
          "${APP_DIR}/Contents/Resources"
 
-cp "${BUILD_DIR}/SnakeGame" "${APP_DIR}/Contents/MacOS/SnakeGameBin"
-cp -r "${ROOT_DIR}/assets" "${APP_DIR}/Contents/Resources/assets"
+# Install native Mach-O binary directly as CFBundleExecutable (no bash wrapper)
+cp "${BUILD_DIR}/SnakeGame" "${APP_DIR}/Contents/MacOS/SnakeArena"
+chmod +x "${APP_DIR}/Contents/MacOS/SnakeArena"
+cp -R "${ROOT_DIR}/assets" "${APP_DIR}/Contents/Resources/assets"
 
-# Build macOS .icns icon from 512x512 PNG via sips + iconutil
+# Build complete macOS .icns iconset (16..1024px) via sips + iconutil
 ICONSET_DIR="${ROOT_DIR}/.tmp/SnakeArena.iconset"
 rm -rf "${ICONSET_DIR}"
 mkdir -p "${ICONSET_DIR}"
 SRC_ICON="${ROOT_DIR}/assets/icons/app_icon_512.png"
-sips -z 16 16     "${SRC_ICON}" --out "${ICONSET_DIR}/icon_16x16.png" >/dev/null
-sips -z 32 32     "${SRC_ICON}" --out "${ICONSET_DIR}/icon_16x16@2x.png" >/dev/null
-sips -z 32 32     "${SRC_ICON}" --out "${ICONSET_DIR}/icon_32x32.png" >/dev/null
-sips -z 64 64     "${SRC_ICON}" --out "${ICONSET_DIR}/icon_32x32@2x.png" >/dev/null
-sips -z 128 128   "${SRC_ICON}" --out "${ICONSET_DIR}/icon_128x128.png" >/dev/null
-sips -z 256 256   "${SRC_ICON}" --out "${ICONSET_DIR}/icon_128x128@2x.png" >/dev/null
-sips -z 256 256   "${SRC_ICON}" --out "${ICONSET_DIR}/icon_256x256.png" >/dev/null
-sips -z 512 512   "${SRC_ICON}" --out "${ICONSET_DIR}/icon_256x256@2x.png" >/dev/null
-sips -z 512 512   "${SRC_ICON}" --out "${ICONSET_DIR}/icon_512x512.png" >/dev/null
+sips -s format png -z 16 16     "${SRC_ICON}" --out "${ICONSET_DIR}/icon_16x16.png" >/dev/null
+sips -s format png -z 32 32     "${SRC_ICON}" --out "${ICONSET_DIR}/icon_16x16@2x.png" >/dev/null
+sips -s format png -z 32 32     "${SRC_ICON}" --out "${ICONSET_DIR}/icon_32x32.png" >/dev/null
+sips -s format png -z 64 64     "${SRC_ICON}" --out "${ICONSET_DIR}/icon_32x32@2x.png" >/dev/null
+sips -s format png -z 128 128   "${SRC_ICON}" --out "${ICONSET_DIR}/icon_128x128.png" >/dev/null
+sips -s format png -z 256 256   "${SRC_ICON}" --out "${ICONSET_DIR}/icon_128x128@2x.png" >/dev/null
+sips -s format png -z 256 256   "${SRC_ICON}" --out "${ICONSET_DIR}/icon_256x256.png" >/dev/null
+sips -s format png -z 512 512   "${SRC_ICON}" --out "${ICONSET_DIR}/icon_256x256@2x.png" >/dev/null
+sips -s format png -z 512 512   "${SRC_ICON}" --out "${ICONSET_DIR}/icon_512x512.png" >/dev/null
+sips -s format png -z 1024 1024 "${SRC_ICON}" --out "${ICONSET_DIR}/icon_512x512@2x.png" >/dev/null
 iconutil -c icns "${ICONSET_DIR}" -o "${APP_DIR}/Contents/Resources/SnakeArena.icns"
-
-cat > "${APP_DIR}/Contents/MacOS/SnakeArena" <<'EOF'
-#!/usr/bin/env bash
-DIR="$(cd "$(dirname "$0")" && pwd)"
-RES="$(cd "${DIR}/../Resources" && pwd)"
-DATA_DIR="${HOME}/Library/Application Support/SnakeArena"
-mkdir -p "${DATA_DIR}"
-exec "${DIR}/SnakeGameBin" --assets-dir "${RES}/assets" --data-dir "${DATA_DIR}" "$@"
-EOF
-chmod +x "${APP_DIR}/Contents/MacOS/SnakeArena" "${APP_DIR}/Contents/MacOS/SnakeGameBin"
+ls -lh "${APP_DIR}/Contents/Resources/SnakeArena.icns"
 
 cat > "${APP_DIR}/Contents/Info.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -70,13 +65,25 @@ cat > "${APP_DIR}/Contents/Info.plist" <<'EOF'
   <string>SnakeArena</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
   <key>NSHighResolutionCapable</key>
   <true/>
 </dict>
 </plist>
 EOF
+plutil -lint "${APP_DIR}/Contents/Info.plist"
+
+# Clear extended attributes, set bundle timestamp, and ad-hoc sign bundle last
+xattr -cr "${APP_DIR}"
+touch "${APP_DIR}"
+codesign --force --deep --sign - "${APP_DIR}"
+codesign --verify --deep --strict --verbose=2 "${APP_DIR}"
+
+# Add Applications drag-and-drop shortcut alongside Snake Arena.app in DMG
+ln -s /Applications "${DMG_STAGE}/Applications"
 
 OUT_DMG="${DIST_DIR}/SnakeArena-1.1.0-macos26-arm64.dmg"
 rm -f "${OUT_DMG}"
-hdiutil create -volname "Snake Arena 1.1.0" -srcfolder "${APP_DIR}" -ov -format UDZO "${OUT_DMG}"
+hdiutil create -volname "Snake Arena 1.1.0" -srcfolder "${DMG_STAGE}" -fs HFS+ -ov -format UDZO "${OUT_DMG}"
 echo "Built macOS DMG: ${OUT_DMG}"
