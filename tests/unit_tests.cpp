@@ -559,8 +559,8 @@ TEST_CASE("v2.0.0 P2P room collision disambiguation, mutual pause, and reconnect
     // 1. Two hosts on the same LAN with the SAME 6-digit code -> SelectRoom lists both uniquely
     {
         P2PManager h1, h2;
-        REQUIRE(h1.createRoom("HostOne", 54004, "777888"));
-        REQUIRE(h2.createRoom("HostTwo", 54005, "777888"));
+        REQUIRE(h1.createRoom("HostOne", 0, "777888"));
+        REQUIRE(h2.createRoom("HostTwo", 0, "777888"));
         CHECK(h1.snapshot().roomUid != h2.snapshot().roomUid);
 
         P2PManager guest;
