@@ -25,6 +25,8 @@ struct ButtonStyle {
     IconType icon = IconType::None;
     bool centeredText = false;
     unsigned int fontSize = 16;
+    bool warningBadge = false;
+    bool activeGlow = false;
 };
 
 struct ButtonState {

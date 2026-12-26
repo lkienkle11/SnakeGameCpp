@@ -89,6 +89,106 @@ size_t utf8Length(const std::string& utf8) {
     return cps.size();
 }
 
+int unicodeDecimalDigit(char32_t cp) {
+    // Contiguous 0..9 Unicode Nd (decimal digit) blocks
+    static constexpr char32_t kZeroBases[] = {
+        0x0030, // ASCII 0-9
+        0x0660, // Arabic-Indic
+        0x06F0, // Extended Arabic-Indic / Persian
+        0x07C0, // NKo
+        0x0966, // Devanagari
+        0x09E6, // Bengali
+        0x0A66, // Gurmukhi
+        0x0AE6, // Gujarati
+        0x0B66, // Oriya
+        0x0BE6, // Tamil
+        0x0C66, // Telugu
+        0x0CE6, // Kannada
+        0x0D66, // Malayalam
+        0x0DE6, // Sinhala Lith
+        0x0E50, // Thai
+        0x0ED0, // Lao
+        0x0F20, // Tibetan
+        0x1040, // Myanmar
+        0x1090, // Myanmar Shan
+        0x17E0, // Khmer
+        0x1810, // Mongolian
+        0x1946, // Limbu
+        0x19D0, // New Tai Lue
+        0x1A80, // Tai Tham Hora
+        0x1A90, // Tai Tham Tham
+        0x1B50, // Balinese
+        0x1BB0, // Sundanese
+        0x1C40, // Lepcha
+        0x1C50, // Ol Chiki
+        0xA620, // Vai
+        0xA8D0, // Saurashtra
+        0xA900, // Kayah Li
+        0xA9D0, // Javanese
+        0xA9F0, // Myanmar Tai Laing
+        0xAA50, // Cham
+        0xABF0, // Meetei Mayek
+        0xFF10, // Fullwidth (Japanese/Chinese IME)
+        0x104A0, // Osmanya
+        0x11066, // Brahmi
+        0x110F0, // Sora Sompeng
+        0x11136, // Chakma
+        0x111D0, // Sharada
+        0x112F0, // Khudawadi
+        0x11450, // Newa
+        0x114D0, // Tirhuta
+        0x11650, // Modi
+        0x116C0, // Takri
+        0x11730, // Ahom
+        0x118E0, // Warang Citi
+        0x11C50, // Bhaiksuki
+        0x11D50, // Masaram Gondi
+        0x11DA0, // Gunjala Gondi
+        0x16A60, // Mro
+        0x16B50, // Pahawh Hmong
+        0x1D7CE, // Mathematical Bold
+        0x1D7D8, // Mathematical Double-Struck
+        0x1D7E2, // Mathematical Sans-Serif
+        0x1D7EC, // Mathematical Sans-Serif Bold
+        0x1D7F6, // Mathematical Monospace
+        0x1E950, // Adlam
+    };
+    for (char32_t base : kZeroBases) {
+        if (cp >= base && cp <= base + 9) {
+            return static_cast<int>(cp - base);
+        }
+    }
+    return -1;
+}
+
+std::string normalizeDigitsToAscii(const std::string& utf8) {
+    std::vector<char32_t> cps;
+    if (!decodeUtf8(utf8, cps)) return "";
+    std::string out;
+    out.reserve(cps.size());
+    for (char32_t cp : cps) {
+        int d = unicodeDecimalDigit(cp);
+        if (d >= 0) {
+            out.push_back(static_cast<char>('0' + d));
+        }
+    }
+    return out;
+}
+
+bool parseUnicodeInt(const std::string& utf8, int& outValue) {
+    std::vector<char32_t> cps;
+    if (!decodeUtf8(utf8, cps) || cps.empty()) return false;
+    long long val = 0;
+    for (char32_t cp : cps) {
+        int d = unicodeDecimalDigit(cp);
+        if (d < 0) return false;
+        val = val * 10 + d;
+        if (val > 1000000000LL) return false;
+    }
+    outValue = static_cast<int>(val);
+    return true;
+}
+
 NameValidationResult validateIngameName(const std::string& name) {
     NameValidationResult res;
     if (name.empty()) {

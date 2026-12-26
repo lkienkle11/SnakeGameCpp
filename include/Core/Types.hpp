@@ -69,6 +69,11 @@ struct MatchConfig {
     MapSize mapSize = MapSize::Medium;
     Difficulty mapLevel = Difficulty::Easy;
     uint32_t seed = 0;
+
+    // v2.0.0 settings
+    int startDelaySec = 0;        // 0, 3, 5, 10, 15
+    int pauseConfirmWaitSec = 0;  // 2P only: 0 = not set, or 10..180
+    int reconnectWaitSec = 0;     // 2P only: 0 = none, or 60..600
 };
 
 inline int computeLevelTimeSeconds(Difficulty snakeLvl, MapSize mapSize, Difficulty mapLvl) {

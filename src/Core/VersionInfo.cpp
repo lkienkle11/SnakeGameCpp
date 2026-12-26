@@ -28,6 +28,18 @@ std::vector<VersionEntry> builtinVersionHistory(const std::string& lang) {
     if (isEn) {
         return {
             {
+                "2.0.0",
+                "2026-12-26",
+                "Version 2.0.0 - Pause, Countdown Delay, Restore/Reconnect & Duplicate Guards",
+                {
+                    "Real-time duplicate key prevention with red warning triangle badges and Start Menu validation dialog.",
+                    "Pause button & customizable shortcut (default P) for 1P and 2P (with configurable 10-180s opponent confirmation wait).",
+                    "Countdown Delay before start, after pause, and after restore (Not set, 3s, 5s, 10s, 15s).",
+                    "System tab for 1P crash/exit restore and 2P disconnect reconnect wait (60-600s).",
+                    "Left-aligned vertical scrollable 2P lobby info, unique roomUid disambiguation on LAN, and international Unicode digit inputs."
+                }
+            },
+            {
                 "1.3.0",
                 "2026-12-25",
                 "Version 1.3.0 - Update Checker Fix & CI/CD E2E Gate",
@@ -76,6 +88,18 @@ std::vector<VersionEntry> builtinVersionHistory(const std::string& lang) {
         };
     }
     return {
+        {
+            "2.0.0",
+            "2026-12-26",
+            "Phiên bản 2.0.0 - Pause game, Delay đếm ngược, Khôi phục phiên & Chống trùng phím/mã phòng",
+            {
+                "Chống trùng phím điều khiển realtime với tam giác đỏ cảnh báo ở Cài đặt, Điều khiển và nút Bắt đầu.",
+                "Thêm nút & phím tắt Pause game (mặc định P) cho cả 1P và 2P (có thời gian chờ đối phương xác nhận 10-180s).",
+                "Thêm thời gian Delay đếm ngược trước khi vào game, sau Pause và sau khi khôi phục (Không set, 3s, 5s, 10s, 15s).",
+                "Thêm tab Hệ thống khôi phục phiên 1P khi thoát đột ngột và cơ chế chờ kết nối lại 2P (60-600s).",
+                "Hiển thị thông tin sảnh chờ 2P theo hàng dọc căn trái có cuộn Y, roomUid chống trùng mã 6 số trên LAN và hỗ trợ số quốc tế Unicode."
+            }
+        },
         {
             "1.3.0",
             "2026-12-25",

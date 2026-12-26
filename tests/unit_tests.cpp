@@ -4,6 +4,7 @@
 #include "Core/I18n.hpp"
 #include "Core/Leaderboard.hpp"
 #include "Core/MapGenerator.hpp"
+#include "Core/SessionStore.hpp"
 #include "Core/Settings.hpp"
 #include "Core/SnakeEngine.hpp"
 #include "Core/Types.hpp"
@@ -374,9 +375,9 @@ TEST_CASE("VersionInfo parses semver, loads vi/en history, and async UpdateCheck
 
     auto viEntries = loadVersionHistory("assets", "vi");
     auto enEntries = loadVersionHistory("assets", "en");
-    REQUIRE(viEntries.size() >= 4);
-    REQUIRE(enEntries.size() >= 4);
-    CHECK(viEntries[0].version == "1.3.0");
+    REQUIRE(viEntries.size() >= 5);
+    REQUIRE(enEntries.size() >= 5);
+    CHECK(viEntries[0].version == "2.0.0");
     CHECK(viEntries[0].title != enEntries[0].title);
 
     auto relNew = parseGitHubReleaseJson(
@@ -441,4 +442,261 @@ TEST_CASE("VersionInfo parses semver, loads vi/en history, and async UpdateCheck
 
     srv.stop();
     srvThread.join();
+}
+
+TEST_CASE("v2.0.0 Unicode international digits & DigitsOnly input filtering") {
+    int val = 0;
+    CHECK(parseUnicodeInt("123456", val));
+    CHECK(val == 123456);
+
+    // Fullwidth Japanese/Chinese digits, Arabic-Indic, Thai, Devanagari
+    CHECK(parseUnicodeInt("１２３", val));
+    CHECK(val == 123);
+    CHECK(parseUnicodeInt("١٢٠", val));
+    CHECK(val == 120);
+    CHECK(parseUnicodeInt("๑๘๐", val));
+    CHECK(val == 180);
+    CHECK(parseUnicodeInt("६०", val));
+    CHECK(val == 60);
+
+    // Reject letters and punctuation
+    CHECK_FALSE(parseUnicodeInt("12a", val));
+    CHECK_FALSE(parseUnicodeInt("abc", val));
+    CHECK_FALSE(parseUnicodeInt("", val));
+
+    ui::TextInputState inp;
+    inp.filter = ui::TextFilterMode::DigitsOnly;
+    inp.maxChars = 6;
+    CHECK(ui::handleTextInputText(inp, "４a8!2b９١٠"));
+    CHECK(inp.value == "482910");
+    CHECK_FALSE(ui::handleTextInputText(inp, "xyz@#"));
+    CHECK(inp.value == "482910");
+}
+
+TEST_CASE("v2.0.0 Control duplicate detection, pause keybind, and System restore toggle") {
+    std::string path = "test_v2_setting.json";
+    std::filesystem::remove(path);
+
+    GameSettings s = GameSettings::defaults();
+    CHECK_FALSE(s.hasDuplicateControls());
+    CHECK(s.keyPause.label == "P");
+    CHECK(s.restoreSinglePlayer);
+
+    // Introduce duplicate key (Up == Down)
+    s.keyUp.keyCode = s.keyDown.keyCode;
+    CHECK(s.hasDuplicateControls());
+    auto flags = s.duplicateControlFlags();
+    CHECK_FALSE(flags[0]); // left
+    CHECK_FALSE(flags[1]); // right
+    CHECK(flags[2]);       // up
+    CHECK(flags[3]);       // down
+    CHECK_FALSE(flags[4]); // pause
+    CHECK(s.wouldKeyConflict(0, s.keyPause.keyCode));
+
+    s.restoreSinglePlayer = false;
+    s.keyPause = {16, "Q"};
+    REQUIRE(s.saveToFile(path));
+
+    GameSettings loaded = GameSettings::defaults();
+    REQUIRE(loaded.loadFromFile(path));
+    CHECK_FALSE(loaded.restoreSinglePlayer);
+    CHECK(loaded.keyPause.keyCode == 16);
+    CHECK(loaded.keyPause.label == "Q");
+    CHECK(loaded.hasDuplicateControls());
+    std::filesystem::remove(path);
+}
+
+TEST_CASE("v2.0.0 SessionStore 1P & 2P snapshot serialization and restore") {
+    MatchConfig cfg;
+    cfg.timeMode = TimeMode::Timed;
+    cfg.timeSource = TimeSource::Custom;
+    cfg.customMinutes = 3;
+    cfg.customSeconds = 15;
+    cfg.foodMode = FoodMode::Special;
+    cfg.snakeLevel = Difficulty::Hard;
+    cfg.mapSize = MapSize::Medium;
+    cfg.mapLevel = Difficulty::Medium;
+    cfg.seed = 98765;
+    cfg.startDelaySec = 5;
+    cfg.pauseConfirmWaitSec = 20;
+    cfg.reconnectWaitSec = 150;
+
+    SnakeEngine eng;
+    eng.init(cfg);
+    eng.update(0.25f);
+
+    SingleSessionRecord rec1p;
+    rec1p.savedAtIso = "2026-12-26 12:30:00";
+    rec1p.startedAtIso = "2026-12-26 12:29:00";
+    rec1p.paused = true;
+    rec1p.delayRemaining = 2.0f;
+    rec1p.engineData = eng.exportSnapshot();
+
+    std::string p1 = "test_session_1p.json";
+    REQUIRE(SessionStore::save1P(p1, rec1p));
+
+    SingleSessionRecord loaded1p;
+    REQUIRE(SessionStore::load1P(p1, loaded1p));
+    CHECK(loaded1p.paused);
+    CHECK(loaded1p.savedAtIso == "2026-12-26 12:30:00");
+    CHECK(loaded1p.engineData.config.startDelaySec == 5);
+    CHECK(loaded1p.engineData.snake == eng.exportSnapshot().snake);
+
+    SnakeEngine restored;
+    REQUIRE(restored.restoreFromSnapshot(loaded1p.engineData));
+    CHECK(restored.config().seed == 98765);
+    CHECK(restored.snake().size() == eng.snake().size());
+    SessionStore::clear1P(p1);
+    CHECK_FALSE(std::filesystem::exists(p1));
+}
+
+TEST_CASE("v2.0.0 P2P room collision disambiguation, mutual pause, and reconnect restore") {
+    // 1. Two hosts on the same LAN with the SAME 6-digit code -> SelectRoom lists both uniquely
+    {
+        P2PManager h1, h2;
+        REQUIRE(h1.createRoom("HostOne", 54004, "777888"));
+        REQUIRE(h2.createRoom("HostTwo", 54005, "777888"));
+        CHECK(h1.snapshot().roomUid != h2.snapshot().roomUid);
+
+        P2PManager guest;
+        REQUIRE(guest.joinRoom("GuestX", "777888", 0, "", 3000));
+        for (int i = 0; i < 40; ++i) {
+            if (guest.snapshot().status == P2PStatus::SelectRoom) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        auto gSnap = guest.snapshot();
+        REQUIRE(gSnap.status == P2PStatus::SelectRoom);
+        REQUIRE(gSnap.discoveredRooms.size() >= 2);
+
+        REQUIRE(guest.selectDiscoveredRoom(h2.snapshot().roomUid));
+        for (int i = 0; i < 40; ++i) {
+            if (guest.snapshot().status == P2PStatus::InLobby) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        CHECK(guest.snapshot().status == P2PStatus::InLobby);
+        CHECK(guest.snapshot().opponentName == "HostTwo");
+        CHECK(h2.snapshot().opponentConnected);
+        CHECK_FALSE(h1.snapshot().opponentConnected);
+    }
+
+    // 2. Mutual Pause & Reconnect after abrupt disconnect
+    {
+        const uint16_t port = 54097;
+        P2PManager host, guest;
+        REQUIRE(host.createRoom("HostP2", port));
+        std::string code = host.snapshot().roomCode;
+        REQUIRE(guest.joinRoom("GuestP2", code, port));
+        for (int i = 0; i < 30; ++i) {
+            if (host.snapshot().status == P2PStatus::InLobby &&
+                guest.snapshot().status == P2PStatus::InLobby) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        REQUIRE(host.snapshot().status == P2PStatus::InLobby);
+
+        MatchConfig cfg;
+        cfg.timeMode = TimeMode::Timed;
+        cfg.pauseConfirmWaitSec = 10;
+        cfg.startDelaySec = 3;
+        cfg.reconnectWaitSec = 60;
+        cfg.seed = 55555;
+        host.startMatch(cfg);
+        for (int i = 0; i < 30; ++i) {
+            if (guest.snapshot().matchStarted) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        }
+        REQUIRE(guest.snapshot().matchStarted);
+
+        // Publish state from both sides
+        SnakeEngine eh, eg;
+        eh.init(cfg);
+        eg.init(cfg);
+        eh.update(0.2f);
+        eg.update(0.2f);
+        host.publishLocalGameState(std::vector<Vec2i>(eh.snake().begin(), eh.snake().end()),
+                                   eh.food(), eh.hasFood(), 300, 100.0f, GameOutcome::Playing, eh.currentDirection());
+        guest.publishLocalGameState(std::vector<Vec2i>(eg.snake().begin(), eg.snake().end()),
+                                    eg.food(), eg.hasFood(), 150, 100.0f, GameOutcome::Playing, eg.currentDirection());
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+        // Host requests pause -> Guest confirms -> both Paused -> both confirmResume -> both resume
+        host.requestOrConfirmPause();
+        for (int i = 0; i < 20; ++i) {
+            if (guest.snapshot().pausePhase == P2PPausePhase::WaitingConfirm) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        }
+        CHECK(guest.snapshot().pausePhase == P2PPausePhase::WaitingConfirm);
+        CHECK(guest.snapshot().pauseRequestedByOpp);
+
+        guest.requestOrConfirmPause();
+        for (int i = 0; i < 20; ++i) {
+            if (host.snapshot().pausePhase == P2PPausePhase::Paused &&
+                guest.snapshot().pausePhase == P2PPausePhase::Paused) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        }
+        CHECK(host.snapshot().pausePhase == P2PPausePhase::Paused);
+        CHECK(guest.snapshot().pausePhase == P2PPausePhase::Paused);
+
+        host.confirmResume();
+        std::this_thread::sleep_for(std::chrono::milliseconds(80));
+        CHECK(host.snapshot().pausePhase == P2PPausePhase::Paused);
+        guest.confirmResume();
+        for (int i = 0; i < 20; ++i) {
+            if (host.snapshot().pauseJustResumed && guest.snapshot().pauseJustResumed) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        }
+        CHECK(host.snapshot().pausePhase == P2PPausePhase::None);
+        CHECK(guest.snapshot().pausePhase == P2PPausePhase::None);
+
+        // Guest abruptly disconnects -> Host enters WaitingReconnect -> new Guest reconnects!
+        MultiReconnectRecord rec;
+        rec.role = static_cast<int>(P2PRole::Guest);
+        rec.roomCode = code;
+        rec.roomUid = host.snapshot().roomUid;
+        rec.myName = "GuestP2";
+        rec.opponentName = "HostP2";
+        rec.discoveryPort = port;
+        rec.reconnectWaitSec = 60;
+        rec.config = cfg;
+        rec.myEngine = eg.exportSnapshot();
+        rec.oppEngine = eh.exportSnapshot();
+
+        guest.notifyAbruptExitDuringMatch();
+        for (int i = 0; i < 20; ++i) {
+            if (host.snapshot().status == P2PStatus::WaitingReconnect) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        }
+        REQUIRE(host.snapshot().status == P2PStatus::WaitingReconnect);
+
+        P2PManager guestRejoined;
+        REQUIRE(guestRejoined.attemptReconnect(rec, 2000));
+        for (int i = 0; i < 40; ++i) {
+            if (guestRejoined.snapshot().status == P2PStatus::InMatch &&
+                host.snapshot().status == P2PStatus::InMatch) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        CHECK(guestRejoined.snapshot().status == P2PStatus::InMatch);
+        CHECK(host.snapshot().status == P2PStatus::InMatch);
+        CHECK(guestRejoined.snapshot().reconnectedFlag);
+        CHECK(guestRejoined.snapshot().restoredOppEngine.score == 300);
+    }
+
+    // 3. Both crashed (no survivor) -> attemptReconnect fails cleanly
+    {
+        MultiReconnectRecord deadRec;
+        deadRec.role = static_cast<int>(P2PRole::Guest);
+        deadRec.roomCode = "999111";
+        deadRec.roomUid = "DEAD0001-9999";
+        deadRec.myName = "GhostA";
+        deadRec.opponentName = "GhostB";
+        deadRec.discoveryPort = 54098;
+        deadRec.reconnectWaitSec = 60;
+
+        P2PManager orphan;
+        REQUIRE(orphan.attemptReconnect(deadRec, 700));
+        for (int i = 0; i < 25; ++i) {
+            if (orphan.snapshot().status == P2PStatus::ReconnectFailed) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        CHECK(orphan.snapshot().status == P2PStatus::ReconnectFailed);
+    }
 }

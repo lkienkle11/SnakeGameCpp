@@ -5,7 +5,7 @@ import http from 'node:http';
 import path from 'node:path';
 
 const ROOT = path.resolve(import.meta.dirname, '..', '..');
-const EXE = path.join(ROOT, 'build', 'SnakeGame.exe');
+const EXE = path.join(ROOT, 'build', process.platform === 'win32' ? 'SnakeGame.exe' : 'SnakeGame');
 const ASSETS = path.join(ROOT, 'assets');
 const ARTIFACTS_DIR = path.join(ROOT, 'tests', 'playwright', 'artifacts');
 
@@ -121,8 +121,8 @@ test.describe('Snake Arena C++ SFML 3 E2E Verification', () => {
       expect(saved.ingameName).toBe('Lê Kiên 桜');
       await page.screenshot({ path: path.join(ARTIFACTS_DIR, '03-settings-profile-audio.png') });
 
-      // Switch to Tab 2 "Hiển thị" (x=458, y=213)
-      await clickCanvas(page, 458, 213);
+      // Switch to Tab 2 "Hiển thị" (x=378, y=213)
+      await clickCanvas(page, 378, 213);
       await sleep(150);
       // Open FPS dropdown (x=750, y=282) and pick 60 FPS (x=750, y=358)
       await clickCanvas(page, 750, 282);
@@ -163,24 +163,38 @@ test.describe('Snake Arena C++ SFML 3 E2E Verification', () => {
       await clickCanvas(page, 750, 518);
       await sleep(200);
 
-      // Switch to Tab 3 "Màu sắc" (x=660, y=213)
-      await clickCanvas(page, 660, 213);
+      // Switch to Tab 3 "Màu sắc" (x=560, y=213)
+      await clickCanvas(page, 560, 213);
       await sleep(150);
       await page.screenshot({ path: path.join(ARTIFACTS_DIR, '05-settings-colors.png') });
 
-      // Switch to Tab 4 "Điều khiển" (x=864, y=213)
-      await clickCanvas(page, 864, 213);
+      // Switch to Tab 4 "Điều khiển" (x=742, y=213)
+      await clickCanvas(page, 742, 213);
       await sleep(150);
-      // Click Left key button (x=850, y=280) -> press KeyK -> click Xác nhận (x=658, y=412)
-      await clickCanvas(page, 850, 280);
+      // Click Left key button (x=901, y=277) -> test duplicate ArrowDown conflict first -> Cancel -> re-open -> press KeyK -> Confirm
+      await clickCanvas(page, 901, 277);
+      await sleep(120);
+      await page.keyboard.press('ArrowDown');
+      await sleep(150);
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, '06a-keybind-conflict.png') });
+      await clickCanvas(page, 448, 458); // Cancel restores original key
+      await sleep(120);
+
+      await clickCanvas(page, 901, 277);
       await sleep(120);
       await page.keyboard.press('KeyK');
       await sleep(150);
       await page.screenshot({ path: path.join(ARTIFACTS_DIR, '06-keybind-dialog.png') });
-      await clickCanvas(page, 658, 412);
+      await clickCanvas(page, 672, 403); // Confirm
       await sleep(200);
       saved = JSON.parse(fs.readFileSync(settingPath, 'utf8'));
       expect(saved.controls.left.label).toBe('K');
+      expect(saved.controls.pause.label).toBe('P');
+
+      // Switch to Tab 5 "Hệ thống" (x=924, y=213)
+      await clickCanvas(page, 924, 213);
+      await sleep(150);
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, '06b-settings-system.png') });
     } finally {
       proc.kill();
     }
@@ -243,9 +257,22 @@ test.describe('Snake Arena C++ SFML 3 E2E Verification', () => {
       await clickCanvas(page, 560, 255);
       await waitForScreen(page, 'SingleMapLevel');
 
-      // Click Trung bình obstacles (x=560, y=320) -> starts Gameplay1P!
+      // Click Trung bình obstacles (x=560, y=320) -> SingleDelay!
       await clickCanvas(page, 560, 320);
+      await waitForScreen(page, 'SingleDelay');
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, '07b-single-delay.png') });
+      // Click Bắt đầu game (x=690, y=486) -> Gameplay1P!
+      await clickCanvas(page, 690, 486);
       await waitForScreen(page, 'Gameplay1P');
+
+      // Test Pause & Resume with shortcut P in 1P
+      await page.keyboard.press('KeyP');
+      await sleep(180);
+      expect((await getState(page)).paused1P).toBeTruthy();
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, '07c-gameplay-1p-paused.png') });
+      await page.keyboard.press('KeyP');
+      await sleep(150);
+      expect((await getState(page)).paused1P).toBeFalsy();
 
       // Drive snake with arrow keys & capture per-frame screenshots!
       await page.keyboard.press('ArrowUp');
@@ -341,18 +368,14 @@ test.describe('Snake Arena C++ SFML 3 E2E Verification', () => {
       await pageGuest.screenshot({ path: path.join(ARTIFACTS_DIR, '13-p2p-lobby-guest.png') });
 
       // Host opens Lobby Settings modal (x=880, y=94), picks Easy Snake speed (0.165s/step) & Large Map (32x24)
-      await clickCanvas(pageHost, 880, 94);
+      await clickCanvas(pageHost, 928, 77);
       await sleep(150);
-      // Snake Easy: (526, 373); Map Size Large (row dy+306=408 -> y=427): (806, 427); Map Level Easy (row dy+360=462 -> y=481): (526, 481)
-      await clickCanvas(pageHost, 526, 373);
-      await clickCanvas(pageHost, 806, 427);
-      await clickCanvas(pageHost, 526, 481);
-      // Save & Sync button: x=777, y=578
-      await clickCanvas(pageHost, 777, 578);
+      await clickCanvas(pageHost, 578, 170);
+      await clickCanvas(pageHost, 850, 210);
+      await clickCanvas(pageHost, 578, 250);
+      await clickCanvas(pageHost, 819, 605);
       await sleep(250);
-
-      // Host clicks Bắt đầu trận đấu (x=560, y=599)
-      await clickCanvas(pageHost, 560, 599);
+      await clickCanvas(pageHost, 560, 620);
       await Promise.all([
         waitForScreen(pageHost, 'Gameplay2P', 6000),
         waitForScreen(pageGuest, 'Gameplay2P', 6000)
@@ -415,10 +438,10 @@ test.describe('Snake Arena C++ SFML 3 E2E Verification', () => {
     const mockServer = http.createServer((req, res) => {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({
-        tag_name: 'v2.0.0',
+        tag_name: 'v2.1.0',
         name: null,
         body: null,
-        html_url: 'https://github.com/lkienkle11/SnakeGameCpp/releases/tag/v2.0.0'
+        html_url: 'https://github.com/lkienkle11/SnakeGameCpp/releases/tag/v2.1.0'
       }));
     });
     await new Promise((resolve) => mockServer.listen(0, '127.0.0.1', resolve));
@@ -441,9 +464,9 @@ test.describe('Snake Arena C++ SFML 3 E2E Verification', () => {
         await sleep(100);
       }
       const stUpd = await getState(page);
-      expect(stUpd.appVersion).toBe('1.3.0');
+      expect(stUpd.appVersion).toBe('2.0.0');
       expect(stUpd.updateAvailable).toBeTruthy();
-      expect(stUpd.latestVersion).toBe('v2.0.0');
+      expect(stUpd.latestVersion).toBe('v2.1.0');
       expect(stUpd.showUpdateModal).toBeTruthy();
       await page.screenshot({ path: path.join(ARTIFACTS_DIR, '18-update-available-modal.png') });
 
@@ -483,7 +506,7 @@ test.describe('Snake Arena C++ SFML 3 E2E Verification', () => {
       // Switch to English in Settings -> Display and verify English Version History
       await clickCanvas(page, 560, 283);
       await waitForScreen(page, 'Settings');
-      await clickCanvas(page, 458, 213); // Display tab
+      await clickCanvas(page, 378, 213); // Display tab
       await sleep(150);
       await clickCanvas(page, 750, 474); // Language dropdown
       await sleep(150);
@@ -492,7 +515,7 @@ test.describe('Snake Arena C++ SFML 3 E2E Verification', () => {
       expect((await getState(page)).language).toBe('en');
 
       // Back -> About -> Version History in English
-      await clickCanvas(page, 238, 610);
+      await clickCanvas(page, 188, 610);
       await waitForScreen(page, 'MainMenu');
       await clickCanvas(page, 560, 353);
       await waitForScreen(page, 'About');
@@ -502,6 +525,74 @@ test.describe('Snake Arena C++ SFML 3 E2E Verification', () => {
     } finally {
       proc.kill();
       await new Promise((resolve) => mockServer.close(resolve));
+    }
+  });
+
+  test('5. Duplicate Keys Guard, 1P Crash Restore & Foreign Unicode Digits', async ({ page }) => {
+    const dataDir = path.join(ROOT, '.tmp', 'e2e_run5');
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.mkdirSync(dataDir, { recursive: true });
+
+    fs.writeFileSync(path.join(dataDir, 'setting.json'), JSON.stringify({
+      ingameName: 'RestoreTester',
+      controls: {
+        left: { keyCode: 71, label: 'Mũi tên trái' },
+        right: { keyCode: 72, label: 'Mũi tên phải' },
+        up: { keyCode: 74, label: 'Mũi tên xuống' },
+        down: { keyCode: 74, label: 'Mũi tên xuống' },
+        pause: { keyCode: 15, label: 'P' }
+      },
+      system: { restoreSinglePlayer: true }
+    }));
+
+    fs.writeFileSync(path.join(dataDir, 'session_1p.json'), JSON.stringify({
+      savedAtIso: '2026-12-26 12:45:00',
+      startedAtIso: '2026-12-26 12:44:00',
+      paused: false,
+      delayRemaining: 0,
+      engineData: {
+        config: {
+          timeMode: 0, timeSource: 0, customMinutes: 2, customSeconds: 0,
+          foodMode: 0, snakeLevel: 1, mapSize: 0, mapLevel: 0, seed: 42,
+          startDelaySec: 3, pauseConfirmWaitSec: 0, reconnectWaitSec: 0
+        },
+        snake: [[5, 6], [4, 6], [3, 6], [2, 6]],
+        currentDir: 3,
+        fx: 10, fy: 6, hasFood: true,
+        score: 350, stepAccum: 0.0, rem: 0.0, totalDur: 0.0, outcome: 0
+      }
+    }));
+
+    const port = 18106;
+    const proc = launchGameInstance(port, dataDir, 54095);
+
+    try {
+      await waitForBridge(port);
+      await page.goto(`http://127.0.0.1:${port}/`);
+      await waitForScreen(page, 'MainMenu');
+      await sleep(250);
+
+      let st = await getState(page);
+      expect(st.showRestore1PModal).toBeTruthy();
+      expect(st.hasDuplicateControls).toBeTruthy();
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, '22-restore-1p-modal.png') });
+
+      await clickCanvas(page, 368, 404);
+      await sleep(200);
+      expect((await getState(page)).showRestore1PModal).toBeFalsy();
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, '23-mainmenu-dup-warning.png') });
+
+      await clickCanvas(page, 560, 210);
+      await sleep(200);
+      expect((await getState(page)).showDupKeysDialog).toBeTruthy();
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, '24-dup-keys-guard-dialog.png') });
+
+      await clickCanvas(page, 560, 406);
+      await waitForScreen(page, 'Settings');
+      await sleep(200);
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, '25-settings-controls-dup-triangles.png') });
+    } finally {
+      proc.kill();
     }
   });
 });

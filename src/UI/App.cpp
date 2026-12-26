@@ -60,6 +60,7 @@ const char* screenNameStr(Screen s) {
         case Screen::SingleSnakeLevel: return "SingleSnakeLevel";
         case Screen::SingleMapSize: return "SingleMapSize";
         case Screen::SingleMapLevel: return "SingleMapLevel";
+        case Screen::SingleDelay: return "SingleDelay";
         case Screen::Gameplay1P: return "Gameplay1P";
         case Screen::SingleResult: return "SingleResult";
         case Screen::MultiMenu: return "MultiMenu";
@@ -102,6 +103,11 @@ void App::switchScreen(Screen next) {
     scorePosDrop_.open = false;
     foodShapeDrop_.open = false;
     langDrop_.open = false;
+    restore1PDrop_.open = false;
+    singleDelayDrop_.open = false;
+    lobbyPauseWaitDrop_.open = false;
+    lobbyDelayDrop_.open = false;
+    lobbyReconnectDrop_.open = false;
     for (auto& d : colorDrops_) d.open = false;
 }
 
@@ -182,6 +188,13 @@ int App::run() {
     lobbySecInput_.maxChars = 2;
     lobbySecInput_.setValue("00");
 
+    lobbyPauseCustomInput_.filter = TextFilterMode::DigitsOnly;
+    lobbyPauseCustomInput_.maxChars = 3;
+    lobbyPauseCustomInput_.setValue("30");
+    lobbyReconnectCustomInput_.filter = TextFilterMode::DigitsOnly;
+    lobbyReconnectCustomInput_.maxChars = 3;
+    lobbyReconnectCustomInput_.setValue("120");
+
     joinCodeInput_.filter = TextFilterMode::DigitsOnly;
     joinCodeInput_.maxChars = 6;
     joinIpInput_.filter = TextFilterMode::IpAddress;
@@ -233,6 +246,30 @@ int App::run() {
         firstTimeNameInput_.focused = true;
         firstTimeNameError_.clear();
         screen_ = Screen::EnterName;
+    } else {
+        // Check for active 2P reconnect session first, then 1P crash-restore session
+        MultiReconnectRecord rec2p;
+        std::string rec2pPath = opts_.dataDir + "/session_2p_reconnect.json";
+        if (SessionStore::load2P(rec2pPath, rec2p)) {
+            int64_t nowEpoch = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                   std::chrono::system_clock::now().time_since_epoch())
+                                   .count();
+            int64_t ageMs = nowEpoch - rec2p.savedAtEpochMs;
+            if (rec2p.reconnectWaitSec > 0 && ageMs >= 0 &&
+                ageMs <= static_cast<int64_t>(rec2p.reconnectWaitSec) * 1000LL) {
+                pendingReconnect2P_ = rec2p;
+                if (p2p_.attemptReconnect(rec2p, 2000)) {
+                    startup2PReconnecting_ = true;
+                } else {
+                    SessionStore::clear2P(rec2pPath);
+                }
+            } else {
+                SessionStore::clear2P(rec2pPath);
+            }
+        }
+        if (!startup2PReconnecting_) {
+            checkPending1PRestoreOnStartup();
+        }
     }
 
     // Start parallel non-blocking check for newer game version on GitHub
@@ -301,9 +338,37 @@ int App::run() {
     }
 
     bridge_.stop();
-    p2p_.leaveRoom();
+    if (screen_ == Screen::Gameplay1P && !engine1P_.isFinished() && settings_.restoreSinglePlayer) {
+        save1PSessionNow();
+    }
+    if (screen_ == Screen::Gameplay2P && !engine2P_.isFinished()) {
+        auto snap = p2p_.snapshot();
+        if (snap.status == P2PStatus::InMatch && snap.lobbyConfig.reconnectWaitSec > 0) {
+            save2PReconnectNow();
+        } else {
+            SessionStore::clear2P(opts_.dataDir + "/session_2p_reconnect.json");
+        }
+        p2p_.notifyAbruptExitDuringMatch();
+    } else {
+        p2p_.leaveRoom();
+    }
     sound_.stopMusic();
     return 0;
+}
+
+void App::checkPending1PRestoreOnStartup() {
+    std::string sessPath = opts_.dataDir + "/session_1p.json";
+    if (!settings_.restoreSinglePlayer) {
+        SessionStore::clear1P(sessPath);
+        return;
+    }
+    SingleSessionRecord rec;
+    if (SessionStore::load1P(sessPath, rec)) {
+        pendingRestore1P_ = std::move(rec);
+        showRestore1PModal_ = true;
+    } else {
+        SessionStore::clear1P(sessPath);
+    }
 }
 
 void App::processWindowEvents(sf::RenderWindow& window) {
@@ -400,6 +465,8 @@ TextInputState* App::activeTextInput() {
     } else if (screen_ == Screen::MultiLobby && showLobbySettingsModal_) {
         if (lobbyMinInput_.focused) return &lobbyMinInput_;
         if (lobbySecInput_.focused) return &lobbySecInput_;
+        if (lobbyPauseIsCustom_ && lobbyPauseCustomInput_.focused) return &lobbyPauseCustomInput_;
+        if (lobbyReconnectIsCustom_ && lobbyReconnectCustomInput_.focused) return &lobbyReconnectCustomInput_;
     }
     return nullptr;
 }
@@ -437,6 +504,7 @@ void App::handleKeyPressed(int code, bool ctrl, bool shift) {
     if (screen_ == Screen::Settings && activeKeybindTarget_ >= 0) {
         capturedKeyCode_ = code;
         capturedKeyLabel_ = keyCodeToShortLabel(code);
+        keybindConflictError_ = settings_.wouldKeyConflict(activeKeybindTarget_, code);
         return;
     }
 
@@ -449,6 +517,9 @@ void App::handleKeyPressed(int code, bool ctrl, bool shift) {
             bool fromStart = enterNameFromStartup_;
             enterNameFromStartup_ = false;
             switchScreen(fromStart ? Screen::MainMenu : Screen::ModeSelect);
+            if (fromStart) {
+                checkPending1PRestoreOnStartup();
+            }
         } else {
             firstTimeNameError_ = vr.errorMessage;
         }
@@ -470,9 +541,21 @@ void App::handleKeyPressed(int code, bool ctrl, bool shift) {
     };
 
     if (screen_ == Screen::Gameplay1P) {
-        dispatchDir(engine1P_);
-    } else if (screen_ == Screen::Gameplay2P && !spectating2P_) {
-        dispatchDir(engine2P_);
+        if (code == settings_.keyPause.keyCode && !engine1P_.isFinished()) {
+            trigger1PPauseToggle();
+        } else if (!paused1P_ && delay1PRemaining_ <= 0.0f) {
+            dispatchDir(engine1P_);
+        }
+    } else if (screen_ == Screen::Gameplay2P) {
+        auto snap = p2p_.snapshot();
+        if (code == settings_.keyPause.keyCode && !engine2P_.isFinished() && !spectating2P_ &&
+            snap.status == P2PStatus::InMatch && delay2PRemaining_ <= 0.0f) {
+            trigger2PPauseAction();
+        } else if (!spectating2P_ && delay2PRemaining_ <= 0.0f &&
+                   snap.status == P2PStatus::InMatch &&
+                   snap.pausePhase != P2PPausePhase::Paused) {
+            dispatchDir(engine2P_);
+        }
     }
 }
 
@@ -505,12 +588,55 @@ void App::update(float dt) {
         else ++it;
     }
 
+    // Startup 2P Reconnect probe state machine
+    if (startup2PReconnecting_) {
+        auto snap = p2p_.snapshot();
+        if (snap.status == P2PStatus::InMatch && snap.reconnectedFlag) {
+            p2p_.consumeReconnectedFlag();
+            startup2PReconnecting_ = false;
+            particles_.clear();
+            floatTexts_.clear();
+            shakeTimer_ = 0.0f;
+            spectating2P_ = false;
+            match2PHistorySaved_ = false;
+            p2pWinnerBanner_.clear();
+            p2pLoserSummary_.clear();
+            if (snap.hasRestoredEngines) {
+                if (!engine2P_.restoreFromSnapshot(snap.restoredMyEngine)) {
+                    engine2P_.init(snap.lobbyConfig);
+                }
+                if (!snap.restoredOppEngine.snake.empty()) {
+                    remoteView2P_.restoreFromSnapshot(snap.restoredOppEngine);
+                } else {
+                    remoteView2P_.init(snap.lobbyConfig);
+                }
+            } else {
+                engine2P_.init(snap.lobbyConfig);
+                remoteView2P_.init(snap.lobbyConfig);
+            }
+            if (snap.pausePhase == P2PPausePhase::None && snap.lobbyConfig.startDelaySec > 0) {
+                delay2PRemaining_ = static_cast<float>(snap.lobbyConfig.startDelaySec);
+            } else {
+                delay2PRemaining_ = 0.0f;
+            }
+            delayGoFlash2P_ = 0.0f;
+            session2PSaveAccum_ = 0.0f;
+            switchScreen(Screen::Gameplay2P);
+        } else if (snap.status == P2PStatus::ReconnectFailed || snap.status == P2PStatus::Error) {
+            SessionStore::clear2P(opts_.dataDir + "/session_2p_reconnect.json");
+            p2p_.leaveRoom();
+            startup2PReconnecting_ = false;
+            checkPending1PRestoreOnStartup();
+        }
+    }
+
     // P2P state transitions
     if (screen_ == Screen::MultiJoinCode) {
         auto snap = p2p_.snapshot();
         if (snap.status == P2PStatus::InLobby) {
             multiError_.clear();
             lobbyDraftConfig_ = snap.lobbyConfig;
+            lobbyInfoScrollY_ = 0.0f;
             switchScreen(Screen::MultiLobby);
         } else if (snap.status == P2PStatus::Error) {
             multiError_ = snap.errorMessage;
@@ -533,14 +659,29 @@ void App::update(float dt) {
         auto snap = p2p_.snapshot();
         if (snap.returnToLobbyRequested) {
             p2p_.consumeReturnToLobbyFlag();
+            SessionStore::clear2P(opts_.dataDir + "/session_2p_reconnect.json");
             lobbyDraftConfig_ = snap.lobbyConfig;
+            lobbyInfoScrollY_ = 0.0f;
             switchScreen(Screen::MultiLobby);
+        } else if (snap.reconnectedFlag) {
+            p2p_.consumeReconnectedFlag();
+            if (snap.pausePhase == P2PPausePhase::None && snap.lobbyConfig.startDelaySec > 0) {
+                delay2PRemaining_ = static_cast<float>(snap.lobbyConfig.startDelaySec);
+            }
+            delayGoFlash2P_ = 0.0f;
+        } else if (snap.pauseJustResumed) {
+            p2p_.consumePauseResumedFlag();
+            if (snap.lobbyConfig.startDelaySec > 0) {
+                delay2PRemaining_ = static_cast<float>(snap.lobbyConfig.startDelaySec);
+            }
+            delayGoFlash2P_ = 0.0f;
         }
     }
 
     // Surface background update check results cleanly as soon as the user is in menus
     auto upd = updateChecker_.snapshot();
     if (!startupUpdatePrompted_ && upd.checked && !upd.checking && upd.updateAvailable &&
+        !startup2PReconnecting_ && !showRestore1PModal_ && !showDupKeysDialog_ &&
         screen_ != Screen::EnterName && screen_ != Screen::Gameplay1P && screen_ != Screen::Gameplay2P) {
         startupUpdatePrompted_ = true;
         showUpdateModal_ = true;
@@ -584,7 +725,8 @@ void App::render(sf::RenderTarget& target, float dt) {
         LogoRenderer::draw(target, text_, {theme::kWindowW * 0.5f, 22.0f}, animTime_, screenFade_);
     }
 
-    bool blockingModal = showVersionHistoryModal_ || showUpdateModal_;
+    bool blockingModal = showVersionHistoryModal_ || showUpdateModal_ || showDupKeysDialog_ ||
+                         showRestore1PModal_ || startup2PReconnecting_;
     bool savedPressed = mousePressedEdge_;
     bool savedDown = mouseDown_;
     if (blockingModal) {
@@ -604,6 +746,7 @@ void App::render(sf::RenderTarget& target, float dt) {
         case Screen::SingleSnakeLevel:
         case Screen::SingleMapSize:
         case Screen::SingleMapLevel:
+        case Screen::SingleDelay:
             renderSingleSetup(target, dt);
             break;
         case Screen::Gameplay1P: renderGameplay1P(target, dt); break;
@@ -617,10 +760,15 @@ void App::render(sf::RenderTarget& target, float dt) {
     if (blockingModal) {
         mousePressedEdge_ = savedPressed;
         mouseDown_ = savedDown;
-        if (showVersionHistoryModal_) {
+        if (startup2PReconnecting_) {
+            renderReconnectingStartupModal(target, dt);
+        } else if (showRestore1PModal_) {
+            renderRestore1PModal(target, dt);
+        } else if (showDupKeysDialog_) {
+            renderDupKeysModal(target, dt);
+        } else if (showVersionHistoryModal_) {
             renderVersionHistoryModal(target, dt);
-        }
-        if (showUpdateModal_) {
+        } else if (showUpdateModal_) {
             renderUpdateModal(target, dt);
         }
     }
@@ -648,6 +796,22 @@ std::string App::buildBridgeStateJson() const {
         {"latestVersion", upd.latestVersion},
         {"showVersionHistoryModal", showVersionHistoryModal_},
         {"showUpdateModal", showUpdateModal_},
+        {"showDupKeysDialog", showDupKeysDialog_},
+        {"showRestore1PModal", showRestore1PModal_},
+        {"startup2PReconnecting", startup2PReconnecting_},
+        {"hasDuplicateControls", settings_.hasDuplicateControls()},
+        {"paused1P", paused1P_},
+        {"delay1PRemaining", delay1PRemaining_},
+        {"delay2PRemaining", delay2PRemaining_},
+        {"pausePhase2P", static_cast<int>(snap.pausePhase)},
+        {"pauseRequestedByMe", snap.pauseRequestedByMe},
+        {"pauseRequestedByOpp", snap.pauseRequestedByOpp},
+        {"myResumeReady", snap.myResumeReady},
+        {"oppResumeReady", snap.oppResumeReady},
+        {"reconnectRemainingSec", snap.reconnectRemainingSec},
+        {"lobbyInfoScrollY", lobbyInfoScrollY_},
+        {"lobbyInfoMaxScrollY", lobbyInfoMaxScrollY_},
+        {"discoveredRoomsCount", static_cast<int>(snap.discoveredRooms.size())},
         {"versionScrollY", versionHistoryScrollY_},
         {"score", (screen_ == Screen::Gameplay2P) ? engine2P_.score() : engine1P_.score()},
         {"outcome", static_cast<int>((screen_ == Screen::Gameplay2P) ? engine2P_.outcome() : engine1P_.outcome())},

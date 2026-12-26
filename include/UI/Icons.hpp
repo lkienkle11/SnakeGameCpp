@@ -27,7 +27,10 @@ enum class IconType {
     Eye,
     Check,
     Close,
-    Palette
+    Palette,
+    Pause,
+    WarningTriangle,
+    System
 };
 
 // Draws crisp vector geometric icons centered around `center` inside `size x size`.
