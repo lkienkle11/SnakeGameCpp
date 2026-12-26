@@ -4,6 +4,7 @@
 #include "Core/Utf8Utils.hpp"
 #include "UI/LogoRenderer.hpp"
 #include "UI/Theme.hpp"
+#include "UI/WindowFocus.hpp"
 
 #include <SFML/Graphics/Image.hpp>
 #include <SFML/Graphics/RectangleShape.hpp>
@@ -291,6 +292,12 @@ int App::run() {
         }
         if (bridge_.isRunning()) {
             processBridgeInputs(opts_.headless ? nullptr : &window);
+        }
+        if (opts_.singleInstance && opts_.singleInstance->consumeActivationRequest()) {
+            ++windowActivationCount_;
+            if (!opts_.headless) {
+                bringAppWindowToFront(window);
+            }
         }
         mousePos_ = mapPixelToCurrentView(rawMousePixel_);
 
@@ -800,6 +807,7 @@ std::string App::buildBridgeStateJson() const {
     nlohmann::json j = {
         {"screen", screenNameStr(screen_)},
         {"language", settings_.language},
+        {"windowActivationCount", windowActivationCount_},
         {"windowW", static_cast<int>(windowW_)},
         {"windowH", static_cast<int>(windowH_)},
         {"viewW", static_cast<int>(m.viewW)},

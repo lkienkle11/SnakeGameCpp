@@ -5,6 +5,7 @@
 #include "Core/Leaderboard.hpp"
 #include "Core/SessionStore.hpp"
 #include "Core/Settings.hpp"
+#include "Core/SingleInstance.hpp"
 #include "Core/SnakeEngine.hpp"
 #include "Core/VersionInfo.hpp"
 #include "Network/P2PManager.hpp"
@@ -67,6 +68,7 @@ struct AppOptions {
     std::string executablePath;
     uint16_t discoveryPort = 0; // optional override for testing
     std::string updateUrl;      // optional override for testing
+    SingleInstanceGuard* singleInstance = nullptr;
 };
 
 class App {
@@ -269,6 +271,7 @@ private:
     bool startupUpdatePrompted_ = false;
     bool manualCheckPendingToast_ = false;
     float wheelDeltaAccum_ = 0.0f;
+    int windowActivationCount_ = 0;
 };
 
 } // namespace snake::ui

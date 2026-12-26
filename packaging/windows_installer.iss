@@ -1,5 +1,5 @@
 #define AppName "Snake Arena"
-#define AppVersion "2.2.0"
+#define AppVersion "2.3.0"
 #define AppPublisher "Le Kien"
 #define AppURL "https://github.com/lkienkle11/SnakeGameCpp"
 #define AppExeName "SnakeGame.exe"

@@ -21,6 +21,11 @@
 #endif
 #else
 #include <cstdio>
+#include <fcntl.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -50,6 +55,16 @@ std::vector<VersionEntry> builtinVersionHistory(const std::string& lang) {
     bool isEn = (lang == "en");
     if (isEn) {
         return {
+            {
+                "2.3.0",
+                "2026-12-26",
+                "Version 2.3.0 - Windows/Linux Auto-Updater Fix & Single-Instance Guard",
+                {
+                    "Fixed Windows & Linux auto-updater: replaced .bat/timeout bug with PowerShell UTF-8 BOM updater, old-exe cleanup, Setup elevation fallback, and Linux setsid/dpkg relaunch.",
+                    "Added strict cross-OS single-instance lock (immune to executable/app rename) on Windows, macOS, and Linux.",
+                    "Repeated launches un-minimize, unhide, and bring the existing primary window straight to front."
+                }
+            },
             {
                 "2.2.0",
                 "2026-12-26",
@@ -132,6 +147,16 @@ std::vector<VersionEntry> builtinVersionHistory(const std::string& lang) {
         };
     }
     return {
+        {
+            "2.3.0",
+            "2026-12-26",
+            "Phiên bản 2.3.0 - Sửa Auto-Updater Windows/Linux & Chống mở trùng app",
+            {
+                "Sửa lỗi Auto-Updater trên Windows & Linux: chờ đúng tiến trình cũ thoát, xóa/thay thế bản cũ an toàn và tự khởi động lại bản mới.",
+                "Chống mở trùng app trên Windows, macOS & Linux bất kể đổi tên file/ứng dụng.",
+                "Spam mở lần 2+ sẽ tự bỏ ẩn/bỏ thu nhỏ và đưa cửa sổ instance đầu tiên lên trên cùng."
+            }
+        },
         {
             "2.2.0",
             "2026-12-26",
@@ -310,6 +335,14 @@ std::string toUtf8(const std::wstring& w) {
     return s;
 }
 
+fs::path utf8ToFsPath(const std::string& utf8) {
+    return fs::path(toWide(utf8));
+}
+
+std::string fsPathToUtf8(const fs::path& p) {
+    return toUtf8(p.wstring());
+}
+
 std::string fetchHttpsWinHttp(const std::string& host, int port, const std::string& path) {
     std::string body;
     HINTERNET hSession = WinHttpOpen(L"SnakeArena/2.1",
@@ -460,7 +493,7 @@ bool downloadHttpsWinHttpToFile(const std::string& url,
                         clBuf > 0) {
                         total = clBuf;
                     }
-                    std::ofstream out(destPath, std::ios::binary);
+                    std::ofstream out(utf8ToFsPath(destPath), std::ios::binary);
                     if (out.is_open()) {
                         uint64_t downloaded = 0;
                         DWORD avail = 0;
@@ -495,6 +528,14 @@ bool downloadHttpsWinHttpToFile(const std::string& url,
     return success;
 }
 #else
+fs::path utf8ToFsPath(const std::string& utf8) {
+    return fs::path(utf8);
+}
+
+std::string fsPathToUtf8(const fs::path& p) {
+    return p.string();
+}
+
 std::string runShellCapture(const std::string& cmd) {
     std::string out;
     FILE* pipe = popen(cmd.c_str(), "r");
@@ -506,63 +547,93 @@ std::string runShellCapture(const std::string& cmd) {
     pclose(pipe);
     return out;
 }
+
+bool spawnDetachedShScript(const std::string& scriptPath) {
+    ::chmod(scriptPath.c_str(), 0755);
+    pid_t pid = ::fork();
+    if (pid < 0) return false;
+    if (pid == 0) {
+        ::setsid();
+        pid_t grand = ::fork();
+        if (grand > 0) {
+            ::_exit(0);
+        }
+        int devNull = ::open("/dev/null", O_RDWR);
+        if (devNull >= 0) {
+            ::dup2(devNull, STDIN_FILENO);
+            ::dup2(devNull, STDOUT_FILENO);
+            ::dup2(devNull, STDERR_FILENO);
+            if (devNull > 2) ::close(devNull);
+        }
+        ::execl("/bin/sh", "sh", scriptPath.c_str(), static_cast<char*>(nullptr));
+        ::_exit(127);
+    }
+    int st = 0;
+    (void)::waitpid(pid, &st, 0);
+    return true;
+}
 #endif
+
+static std::string psSingleQuote(const std::string& s) {
+    std::string out = "'";
+    for (char c : s) {
+        if (c == '\'') out += "''";
+        else out.push_back(c);
+    }
+    out.push_back('\'');
+    return out;
+}
 
 bool launchPlatformInstallerAndRelaunch(const std::string& packagePath,
                                         const std::string& assetName,
                                         const std::string& currentExePath,
                                         std::string* outError) {
 #ifdef _WIN32
-    wchar_t exeBuf[MAX_PATH] = {};
-    std::string exePathStr = currentExePath;
-    if (exePathStr.empty()) {
-        DWORD n = GetModuleFileNameW(nullptr, exeBuf, MAX_PATH);
-        if (n > 0) exePathStr = toUtf8(std::wstring(exeBuf, n));
+    std::string resolvedExe = currentExePath.empty() ? resolveCurrentExecutablePath() : currentExePath;
+    fs::path exeP = resolvedExe.empty() ? (fs::current_path() / "SnakeGame.exe") : utf8ToFsPath(resolvedExe);
+    if (!exeP.has_parent_path()) {
+        std::string fallback = resolveCurrentExecutablePath();
+        if (!fallback.empty()) exeP = utf8ToFsPath(fallback);
     }
-    std::error_code ec;
-    fs::path exeP = exePathStr.empty() ? fs::current_path() / "SnakeGame.exe" : fs::path(exePathStr);
+    std::string exeUtf8 = fsPathToUtf8(exeP);
     fs::path exeDir = exeP.parent_path();
-    std::string dirStr = exeDir.string();
-    std::string relaunchExe = (exeDir / "SnakeGame.exe").string();
-    std::string batPath = (fs::path(packagePath).parent_path() / "apply_snake_update.bat").string();
-    DWORD pid = GetCurrentProcessId();
+    bool isSetup = !(assetName.size() >= 4 && assetName.substr(assetName.size() - 4) == ".zip") &&
+                   (assetName.find("setup") != std::string::npos || fs::exists(exeDir / L"unins000.exe"));
 
-    bool isZip = assetName.size() >= 4 && assetName.substr(assetName.size() - 4) == ".zip";
+    std::string stageDirUtf8 = fsPathToUtf8(utf8ToFsPath(packagePath).parent_path());
+    std::string ps1Path = (utf8ToFsPath(stageDirUtf8) / L"apply_snake_update.ps1").string();
+    std::string ps1Utf8 = fsPathToUtf8(utf8ToFsPath(stageDirUtf8) / L"apply_snake_update.ps1");
+    (void)ps1Path;
+
+    std::string psScript = buildWindowsUpdaterPowerShellScript(
+        static_cast<uint32_t>(GetCurrentProcessId()),
+        packagePath,
+        assetName,
+        exeUtf8,
+        isSetup);
+
     {
-        std::ofstream bat(batPath);
-        if (!bat.is_open()) {
-            if (outError) *outError = "Failed to create Windows updater script";
+        std::ofstream ps1(utf8ToFsPath(ps1Utf8), std::ios::binary);
+        if (!ps1.is_open()) {
+            if (outError) *outError = "Failed to create Windows PowerShell updater script";
             return false;
         }
-        bat << "@echo off\r\n";
-        bat << "setlocal\r\n";
-        bat << ":waitloop\r\n";
-        bat << "tasklist /FI \"PID eq " << pid << "\" 2>NUL | find /I \"" << pid << "\" >NUL\r\n";
-        bat << "if not errorlevel 1 (\r\n";
-        bat << "  timeout /t 1 /nobreak >NUL\r\n";
-        bat << "  goto waitloop\r\n";
-        bat << ")\r\n";
-        if (isZip) {
-            bat << "powershell -NoProfile -ExecutionPolicy Bypass -Command \"Expand-Archive -LiteralPath '"
-                << packagePath << "' -DestinationPath '" << dirStr << "' -Force\"\r\n";
-        } else {
-            bat << "\"" << packagePath << "\" /SILENT /SUPPRESSMSGBOXES /CLOSEAPPLICATIONS /NORESTART /DIR=\""
-                << dirStr << "\"\r\n";
-        }
-        bat << "if exist \"" << relaunchExe << "\" start \"\" \"" << relaunchExe << "\"\r\n";
-        bat << "del /f /q \"" << packagePath << "\" >NUL 2>&1\r\n";
-        bat << "del /f /q \"%~f0\" >NUL 2>&1\r\n";
+        // Write UTF-8 BOM so PowerShell 5.1 reads non-ASCII / Unicode paths cleanly
+        const unsigned char bom[3] = {0xEF, 0xBB, 0xBF};
+        ps1.write(reinterpret_cast<const char*>(bom), 3);
+        ps1.write(psScript.data(), static_cast<std::streamsize>(psScript.size()));
     }
 
-    std::wstring cmdW = toWide("cmd.exe /c \"" + batPath + "\"");
+    std::wstring cmdW = toWide(
+        "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + ps1Utf8 + "\"");
     STARTUPINFOW si{};
     si.cb = sizeof(si);
     si.dwFlags = STARTF_USESHOWWINDOW;
     si.wShowWindow = SW_HIDE;
     PROCESS_INFORMATION pi{};
     if (!CreateProcessW(nullptr, cmdW.data(), nullptr, nullptr, FALSE,
-                        CREATE_NO_WINDOW | DETACHED_PROCESS, nullptr, nullptr, &si, &pi)) {
-        if (outError) *outError = "Failed to start Windows updater process";
+                        CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        if (outError) *outError = "Failed to start Windows PowerShell updater";
         return false;
     }
     CloseHandle(pi.hThread);
@@ -590,11 +661,12 @@ bool launchPlatformInstallerAndRelaunch(const std::string& packagePath,
         return false;
     }
 
+    std::string resolvedExe = currentExePath.empty() ? resolveCurrentExecutablePath() : currentExePath;
     std::string targetApp = "/Applications/Snake Arena.app";
-    if (!currentExePath.empty()) {
-        size_t pos = currentExePath.find(".app/Contents/");
+    if (!resolvedExe.empty()) {
+        size_t pos = resolvedExe.find(".app/Contents/");
         if (pos != std::string::npos) {
-            targetApp = currentExePath.substr(0, pos + 4);
+            targetApp = resolvedExe.substr(0, pos + 4);
         }
     }
 
@@ -614,6 +686,7 @@ bool launchPlatformInstallerAndRelaunch(const std::string& packagePath,
         sh << "  sleep 0.2\n";
         sh << "  TRIES=$((TRIES + 1))\n";
         sh << "done\n";
+        sh << "sleep 0.3\n";
         sh << "SRC=" << shellSingleQuote(srcApp) << "\n";
         sh << "DST=" << shellSingleQuote(targetApp) << "\n";
         sh << "BAK=" << shellSingleQuote(targetApp + ".old") << "\n";
@@ -632,9 +705,7 @@ bool launchPlatformInstallerAndRelaunch(const std::string& packagePath,
         sh << "rm -rf \"$STAGE\"\n";
         sh << "open -n \"$DST\" >/dev/null 2>&1 &\n";
     }
-    std::string launchCmd = "chmod +x " + shellSingleQuote(scriptPath) +
-                            " && nohup /bin/sh " + shellSingleQuote(scriptPath) + " >/dev/null 2>&1 &";
-    if (std::system(launchCmd.c_str()) != 0) {
+    if (!spawnDetachedShScript(scriptPath)) {
         if (outError) *outError = "Failed to launch macOS updater script";
         return false;
     }
@@ -642,38 +713,22 @@ bool launchPlatformInstallerAndRelaunch(const std::string& packagePath,
 
 #else
     (void)assetName;
-    (void)currentExePath;
     std::string stageDir = fs::path(packagePath).parent_path().string();
+    ::chmod(stageDir.c_str(), 0755);
+    ::chmod(packagePath.c_str(), 0644);
+    std::string resolvedExe = currentExePath.empty() ? resolveCurrentExecutablePath() : currentExePath;
     std::string scriptPath = stageDir + "/apply_snake_update.sh";
     long pid = static_cast<long>(getpid());
+    std::string scriptBody = buildLinuxUpdaterShellScript(pid, packagePath, stageDir, resolvedExe);
     {
         std::ofstream sh(scriptPath);
         if (!sh.is_open()) {
             if (outError) *outError = "Failed to create Linux updater script";
             return false;
         }
-        sh << "#!/bin/sh\n";
-        sh << "PID=" << pid << "\n";
-        sh << "TRIES=0\n";
-        sh << "while kill -0 \"$PID\" 2>/dev/null && [ $TRIES -lt 75 ]; do\n";
-        sh << "  sleep 0.2\n";
-        sh << "  TRIES=$((TRIES + 1))\n";
-        sh << "done\n";
-        sh << "DEB=" << shellSingleQuote(packagePath) << "\n";
-        sh << "STAGE=" << shellSingleQuote(stageDir) << "\n";
-        sh << "if command -v pkexec >/dev/null 2>&1; then\n";
-        sh << "  pkexec apt-get install -y \"$DEB\" || pkexec dpkg -i \"$DEB\" || true\n";
-        sh << "else\n";
-        sh << "  sudo -n apt-get install -y \"$DEB\" || sudo -n dpkg -i \"$DEB\" || true\n";
-        sh << "fi\n";
-        sh << "rm -rf \"$STAGE\"\n";
-        sh << "if command -v snake-arena >/dev/null 2>&1; then\n";
-        sh << "  nohup snake-arena >/dev/null 2>&1 &\n";
-        sh << "fi\n";
+        sh << scriptBody;
     }
-    std::string launchCmd = "chmod +x " + shellSingleQuote(scriptPath) +
-                            " && nohup /bin/sh " + shellSingleQuote(scriptPath) + " >/dev/null 2>&1 &";
-    if (std::system(launchCmd.c_str()) != 0) {
+    if (!spawnDetachedShScript(scriptPath)) {
         if (outError) *outError = "Failed to launch Linux updater script";
         return false;
     }
@@ -995,7 +1050,7 @@ bool downloadUrlToFile(const std::string& url,
     }
 
     std::error_code ec;
-    fs::create_directories(fs::path(destPath).parent_path(), ec);
+    fs::create_directories(utf8ToFsPath(destPath).parent_path(), ec);
 
     if (!isHttps) {
         httplib::Client cli(host, port);
@@ -1003,7 +1058,7 @@ bool downloadUrlToFile(const std::string& url,
         cli.set_connection_timeout(5, 0);
         cli.set_read_timeout(60, 0);
 
-        std::ofstream out(destPath, std::ios::binary);
+        std::ofstream out(utf8ToFsPath(destPath), std::ios::binary);
         if (!out.is_open()) {
             if (outError) *outError = "Cannot open destination file";
             return false;
@@ -1040,7 +1095,35 @@ bool downloadUrlToFile(const std::string& url,
     }
 
 #ifdef _WIN32
-    return downloadHttpsWinHttpToFile(url, destPath, expectedBytes, onProgress, outError);
+    if (downloadHttpsWinHttpToFile(url, destPath, expectedBytes, onProgress, outError)) {
+        return true;
+    }
+    // Fallback to curl.exe (built-in on Win10/11) if WinHTTP fails proxy/TLS/CDN redirect
+    {
+        std::string cmd = "curl.exe -fsSL --connect-timeout 10 --max-time 240 -o \"" + destPath + "\" \"" + url + "\"";
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        si.dwFlags = STARTF_USESHOWWINDOW;
+        si.wShowWindow = SW_HIDE;
+        PROCESS_INFORMATION pi{};
+        std::wstring cmdW = toWide(cmd);
+        if (CreateProcessW(nullptr, cmdW.data(), nullptr, nullptr, FALSE,
+                           CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+            WaitForSingleObject(pi.hProcess, 240000);
+            DWORD exitCode = 1;
+            GetExitCodeProcess(pi.hProcess, &exitCode);
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+            fs::path dp = utf8ToFsPath(destPath);
+            if (exitCode == 0 && fs::exists(dp, ec) && fs::file_size(dp, ec) > 0) {
+                uint64_t finalSz = fs::file_size(dp, ec);
+                if (onProgress) onProgress(finalSz, expectedBytes > 0 ? expectedBytes : finalSz);
+                if (outError) outError->clear();
+                return true;
+            }
+        }
+    }
+    return false;
 #else
     std::atomic<bool> done{false};
     std::thread progressThread([&]() {
@@ -1068,6 +1151,191 @@ bool downloadUrlToFile(const std::string& url,
     if (onProgress) onProgress(finalSz, expectedBytes > 0 ? expectedBytes : finalSz);
     return true;
 #endif
+}
+
+std::string resolveCurrentExecutablePath() {
+#ifdef _WIN32
+    wchar_t buf[MAX_PATH * 4] = {};
+    DWORD n = GetModuleFileNameW(nullptr, buf, static_cast<DWORD>(sizeof(buf) / sizeof(buf[0])));
+    if (n > 0) {
+        std::error_code ec;
+        fs::path p(std::wstring(buf, n));
+        fs::path canon = fs::weakly_canonical(p, ec);
+        return fsPathToUtf8(ec ? p : canon);
+    }
+    return "";
+#elif defined(__APPLE__)
+    uint32_t sz = 0;
+    _NSGetExecutablePath(nullptr, &sz);
+    std::string buf(sz, '\0');
+    if (_NSGetExecutablePath(buf.data(), &sz) == 0) {
+        std::error_code ec;
+        fs::path p(buf.c_str());
+        fs::path canon = fs::weakly_canonical(p, ec);
+        return (ec ? p : canon).string();
+    }
+    return "";
+#elif defined(__linux__)
+    char buf[4096] = {};
+    ssize_t n = ::readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+    if (n > 0) {
+        buf[n] = '\0';
+        std::error_code ec;
+        fs::path p(buf);
+        fs::path canon = fs::weakly_canonical(p, ec);
+        return (ec ? p : canon).string();
+    }
+    return "";
+#else
+    return "";
+#endif
+}
+
+std::string buildWindowsUpdaterPowerShellScript(uint32_t pid,
+                                               const std::string& packagePath,
+                                               const std::string& assetName,
+                                               const std::string& currentExePath,
+                                               bool isSetupInstaller) {
+    (void)assetName;
+    std::string stageDir;
+    std::string appDir;
+    std::string oldExeName;
+    size_t slPkg = packagePath.find_last_of("\\/");
+    stageDir = (slPkg == std::string::npos) ? "." : packagePath.substr(0, slPkg);
+    size_t slExe = currentExePath.find_last_of("\\/");
+    appDir = (slExe == std::string::npos) ? "." : currentExePath.substr(0, slExe);
+    oldExeName = (slExe == std::string::npos) ? currentExePath : currentExePath.substr(slExe + 1);
+    if (oldExeName.empty()) oldExeName = "SnakeGame.exe";
+
+    std::ostringstream ps;
+    ps << "$ErrorActionPreference = 'Continue'\n";
+    ps << "$logFile = Join-Path $env:TEMP 'snake_updater_last.log'\n";
+    ps << "function Log([string]$m) { try { Add-Content -LiteralPath $logFile -Value (\"[\" + (Get-Date -Format 's') + \"] \" + $m) -Encoding UTF8 } catch {} }\n";
+    ps << "if (Test-Path -LiteralPath $logFile) { Remove-Item -LiteralPath $logFile -Force -ErrorAction SilentlyContinue }\n";
+    ps << "$oldPid = " << pid << "\n";
+    ps << "$pkgPath = " << psSingleQuote(packagePath) << "\n";
+    ps << "$stageDir = " << psSingleQuote(stageDir) << "\n";
+    ps << "$appDir = " << psSingleQuote(appDir) << "\n";
+    ps << "$oldExePath = " << psSingleQuote(currentExePath) << "\n";
+    ps << "$oldExeName = " << psSingleQuote(oldExeName) << "\n";
+    ps << "Log \"Updater start pid=$oldPid pkg=$pkgPath appDir=$appDir oldExe=$oldExePath setup=" << (isSetupInstaller ? "1" : "0") << "\"\n";
+    ps << "for ($i = 0; $i -lt 120; $i++) {\n";
+    ps << "  if (-not (Get-Process -Id $oldPid -ErrorAction SilentlyContinue)) { break }\n";
+    ps << "  Start-Sleep -Milliseconds 150\n";
+    ps << "}\n";
+    ps << "Start-Sleep -Milliseconds 450\n";
+    ps << "$relaunchExe = Join-Path $appDir 'SnakeGame.exe'\n";
+    ps << "$installed = $false\n";
+    if (isSetupInstaller) {
+        ps << "$argList = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS','/FORCECLOSEAPPLICATIONS',('/DIR=' + $appDir))\n";
+        ps << "try {\n";
+        ps << "  $p = Start-Process -FilePath $pkgPath -ArgumentList $argList -Wait -PassThru -ErrorAction Stop\n";
+        ps << "  Log \"Setup exit=$($p.ExitCode)\"\n";
+        ps << "  if ($p.ExitCode -eq 0) { $installed = $true }\n";
+        ps << "} catch { Log \"Setup silent failed: $_\" }\n";
+        ps << "if (-not $installed) {\n";
+        ps << "  try {\n";
+        ps << "    $argElev = @('/SILENT','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS',('/DIR=' + $appDir))\n";
+        ps << "    $p2 = Start-Process -FilePath $pkgPath -ArgumentList $argElev -Verb RunAs -Wait -PassThru -ErrorAction Stop\n";
+        ps << "    Log \"Setup elevated exit=$($p2.ExitCode)\"\n";
+        ps << "    if ($p2.ExitCode -eq 0) { $installed = $true }\n";
+        ps << "  } catch { Log \"Setup elevated failed: $_\" }\n";
+        ps << "}\n";
+    } else {
+        ps << "$extractDir = Join-Path $stageDir 'unzipped'\n";
+        ps << "if (Test-Path -LiteralPath $extractDir) { Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue }\n";
+        ps << "try {\n";
+        ps << "  Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop\n";
+        ps << "  [System.IO.Compression.ZipFile]::ExtractToDirectory($pkgPath, $extractDir)\n";
+        ps << "} catch {\n";
+        ps << "  Log \"ZipFile fallback to Expand-Archive: $_\"\n";
+        ps << "  Expand-Archive -LiteralPath $pkgPath -DestinationPath $extractDir -Force\n";
+        ps << "}\n";
+        ps << "for ($retry = 0; $retry -lt 8; $retry++) {\n";
+        ps << "  try {\n";
+        ps << "    Get-ChildItem -LiteralPath $extractDir | ForEach-Object {\n";
+        ps << "      Copy-Item -LiteralPath $_.FullName -Destination $appDir -Recurse -Force -ErrorAction Stop\n";
+        ps << "    }\n";
+        ps << "    $installed = $true\n";
+        ps << "    break\n";
+        ps << "  } catch {\n";
+        ps << "    Log \"Copy retry $retry error: $_\"\n";
+        ps << "    Start-Sleep -Milliseconds 350\n";
+        ps << "  }\n";
+        ps << "}\n";
+        ps << "if ($installed -and (Test-Path -LiteralPath $relaunchExe)) {\n";
+        ps << "  if ($oldExeName -match '^SnakeArena-.*-win64\\.exe$' -and ($oldExePath -ne $relaunchExe) -and (Test-Path -LiteralPath $oldExePath)) {\n";
+        ps << "    Remove-Item -LiteralPath $oldExePath -Force -ErrorAction SilentlyContinue\n";
+        ps << "    Log \"Removed old versioned standalone exe: $oldExePath\"\n";
+        ps << "  } elseif ($oldExeName -ne 'SnakeGame.exe' -and ($oldExePath -ne $relaunchExe)) {\n";
+        ps << "    Copy-Item -LiteralPath $relaunchExe -Destination $oldExePath -Force -ErrorAction SilentlyContinue\n";
+        ps << "    $relaunchExe = $oldExePath\n";
+        ps << "    Log \"Updated custom-named exe in place: $oldExePath\"\n";
+        ps << "  }\n";
+        ps << "}\n";
+    }
+    ps << "if ($installed) {\n";
+    ps << "  Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue\n";
+    ps << "}\n";
+    ps << "if (Test-Path -LiteralPath $relaunchExe) {\n";
+    ps << "  Log \"Relaunching $relaunchExe\"\n";
+    ps << "  Start-Process -FilePath $relaunchExe -WorkingDirectory $appDir\n";
+    ps << "} elseif (Test-Path -LiteralPath $oldExePath) {\n";
+    ps << "  Log \"Fallback relaunch $oldExePath\"\n";
+    ps << "  Start-Process -FilePath $oldExePath -WorkingDirectory $appDir\n";
+    ps << "}\n";
+    return ps.str();
+}
+
+std::string buildLinuxUpdaterShellScript(long pid,
+                                         const std::string& packagePath,
+                                         const std::string& stageDir,
+                                         const std::string& currentExePath) {
+    std::ostringstream sh;
+    sh << "#!/bin/sh\n";
+    sh << "LOG_FILE=\"/tmp/snake_updater_last.log\"\n";
+    sh << "PID=" << pid << "\n";
+    sh << "TRIES=0\n";
+    sh << "while kill -0 \"$PID\" 2>/dev/null && [ $TRIES -lt 75 ]; do\n";
+    sh << "  sleep 0.2\n";
+    sh << "  TRIES=$((TRIES + 1))\n";
+    sh << "done\n";
+    sh << "sleep 0.3\n";
+    sh << "DEB=" << shellSingleQuote(packagePath) << "\n";
+    sh << "STAGE=" << shellSingleQuote(stageDir) << "\n";
+    sh << "FALLBACK_EXE=" << shellSingleQuote(currentExePath) << "\n";
+    sh << "chmod 755 \"$STAGE\" 2>/dev/null || true\n";
+    sh << "chmod 644 \"$DEB\" 2>/dev/null || true\n";
+    sh << "echo \"[snake-updater] pid=$PID deb=$DEB\" > \"$LOG_FILE\"\n";
+    sh << "INSTALLED=0\n";
+    sh << "if sudo -n true 2>/dev/null; then\n";
+    sh << "  if sudo -n dpkg -i \"$DEB\" >>\"$LOG_FILE\" 2>&1 || sudo -n apt-get install -y \"$DEB\" >>\"$LOG_FILE\" 2>&1; then\n";
+    sh << "    sudo -n apt-get install -f -y >>\"$LOG_FILE\" 2>&1 || true\n";
+    sh << "    INSTALLED=1\n";
+    sh << "  fi\n";
+    sh << "fi\n";
+    sh << "if [ \"$INSTALLED\" -eq 0 ] && command -v pkexec >/dev/null 2>&1 && { [ -n \"${DISPLAY:-}\" ] || [ -n \"${WAYLAND_DISPLAY:-}\" ]; }; then\n";
+    sh << "  if pkexec env DISPLAY=\"${DISPLAY:-}\" XAUTHORITY=\"${XAUTHORITY:-}\" WAYLAND_DISPLAY=\"${WAYLAND_DISPLAY:-}\" "
+          "sh -c 'dpkg -i \"$1\" || apt-get install -y \"$1\"; apt-get install -f -y' _ \"$DEB\" >>\"$LOG_FILE\" 2>&1; then\n";
+    sh << "    INSTALLED=1\n";
+    sh << "  fi\n";
+    sh << "fi\n";
+    sh << "if [ \"$INSTALLED\" -eq 0 ] && [ -n \"${DISPLAY:-}\" ]; then\n";
+    sh << "  for TERM_APP in x-terminal-emulator gnome-terminal konsole xfce4-terminal xterm; do\n";
+    sh << "    if command -v \"$TERM_APP\" >/dev/null 2>&1; then\n";
+    sh << "      \"$TERM_APP\" -e sh -c \"sudo dpkg -i '$DEB' || sudo apt-get install -y '$DEB'; sudo apt-get install -f -y\" >>\"$LOG_FILE\" 2>&1 && INSTALLED=1\n";
+    sh << "      break\n";
+    sh << "    fi\n";
+    sh << "  done\n";
+    sh << "fi\n";
+    sh << "echo \"[snake-updater] installed=$INSTALLED\" >> \"$LOG_FILE\"\n";
+    sh << "if [ \"$INSTALLED\" -eq 1 ]; then rm -rf \"$STAGE\"; fi\n";
+    sh << "if command -v snake-arena >/dev/null 2>&1; then\n";
+    sh << "  setsid snake-arena >/dev/null 2>&1 </dev/null &\n";
+    sh << "elif [ -n \"$FALLBACK_EXE\" ] && [ -x \"$FALLBACK_EXE\" ]; then\n";
+    sh << "  setsid \"$FALLBACK_EXE\" >/dev/null 2>&1 </dev/null &\n";
+    sh << "fi\n";
+    return sh.str();
 }
 
 UpdateChecker::~UpdateChecker() {
@@ -1174,12 +1442,21 @@ void UpdateChecker::startDownloadAndInstallAsync(const UpdateCheckResult& releas
     if (installInFlight_.load()) return;
     joinInstallWorker();
 
+    std::string effectiveExePath = currentExePath.empty() ? resolveCurrentExecutablePath() : currentExePath;
     bool preferPortableWin = false;
 #ifdef _WIN32
-    if (!currentExePath.empty()) {
+    if (!effectiveExePath.empty()) {
+        fs::path exeP = utf8ToFsPath(effectiveExePath);
+        if (!exeP.has_parent_path()) {
+            std::string absExe = resolveCurrentExecutablePath();
+            if (!absExe.empty()) {
+                effectiveExePath = absExe;
+                exeP = utf8ToFsPath(absExe);
+            }
+        }
         std::error_code ec;
-        fs::path exeDir = fs::path(currentExePath).parent_path();
-        if (!fs::exists(exeDir / "unins000.exe", ec)) {
+        fs::path exeDir = exeP.parent_path();
+        if (!fs::exists(exeDir / L"unins000.exe", ec)) {
             preferPortableWin = true;
         }
     }
@@ -1205,17 +1482,18 @@ void UpdateChecker::startDownloadAndInstallAsync(const UpdateCheckResult& releas
     }
 
     installInFlight_.store(true);
-    installWorker_ = std::thread([this, asset, currentExePath, downloadOnlyForTest]() {
+    installWorker_ = std::thread([this, asset, effectiveExePath, downloadOnlyForTest]() {
         std::error_code ec;
         auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
         fs::path stageDir = fs::temp_directory_path(ec) / ("snake_update_" + std::to_string(stamp));
         fs::create_directories(stageDir, ec);
         fs::path pkgPath = stageDir / asset.name;
+        std::string pkgPathUtf8 = fsPathToUtf8(pkgPath);
 
         std::string err;
         bool ok = downloadUrlToFile(
             asset.downloadUrl,
-            pkgPath.string(),
+            pkgPathUtf8,
             asset.sizeBytes,
             [this](uint64_t dl, uint64_t tot) {
                 std::lock_guard<std::mutex> lk(installMtx_);
@@ -1240,7 +1518,7 @@ void UpdateChecker::startDownloadAndInstallAsync(const UpdateCheckResult& releas
             std::lock_guard<std::mutex> lk(installMtx_);
             installStatus_.phase = UpdateInstallPhase::Installing;
             installStatus_.progress = 1.0f;
-            installStatus_.downloadedPath = pkgPath.string();
+            installStatus_.downloadedPath = pkgPathUtf8;
         }
 
         if (downloadOnlyForTest) {
@@ -1251,7 +1529,7 @@ void UpdateChecker::startDownloadAndInstallAsync(const UpdateCheckResult& releas
         }
 
         std::string installErr;
-        if (!launchPlatformInstallerAndRelaunch(pkgPath.string(), asset.name, currentExePath, &installErr)) {
+        if (!launchPlatformInstallerAndRelaunch(pkgPathUtf8, asset.name, effectiveExePath, &installErr)) {
             std::lock_guard<std::mutex> lk(installMtx_);
             installStatus_.phase = UpdateInstallPhase::Failed;
             installStatus_.errorMessage = installErr.empty() ? "Install launch failed" : installErr;

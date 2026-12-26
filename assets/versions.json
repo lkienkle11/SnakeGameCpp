@@ -1,6 +1,26 @@
 {
   "versions": [
     {
+      "version": "2.3.0",
+      "date": "2026-12-26",
+      "titles": {
+        "vi": "v2.3.0 — Sửa Auto-Updater Windows/Linux & Chống mở trùng app (Single-Instance)",
+        "en": "v2.3.0 — Windows/Linux Auto-Updater Fix & Cross-OS Single-Instance Guard"
+      },
+      "notes": {
+        "vi": [
+          "Sửa triệt để lỗi cập nhật trên Windows & Linux: thay thế script .bat/timeout lỗi bằng PowerShell UTF-8 BOM chờ thoát tiến trình, cài đặt/dọn bản cũ và khởi động lại bản mới (kèm fallback curl.exe & nâng quyền UAC).",
+          "Trên Linux: tách tiến trình cài đặt .deb bằng setsid double-fork, cấp quyền đọc cho _apt sandbox, hỗ trợ pkexec/terminal sudo và tự động mở lại bản mới.",
+          "Chống mở trùng app trên cả 3 HĐH (Windows, macOS, Linux) kể cả khi đổi tên file chạy: mở lần 2+ sẽ tự hiện lại, bỏ thu nhỏ/ẩn và đưa cửa sổ đang chạy lên trên cùng."
+        ],
+        "en": [
+          "Fixed Windows & Linux auto-updater reliability: replaced broken .bat/timeout launcher with UTF-8 BOM PowerShell updater waiting cleanly on PID, upgrading/removing old version and relaunching new build.",
+          "Hardened Linux .deb auto-updater with setsid double-fork, sandbox-readable permissions, pkexec/terminal elevation, and automatic relaunch.",
+          "Added strict cross-OS single-instance enforcement (immune to renamed executables/bundles) that restores minimized/hidden windows and brings the first instance to front on repeated launches."
+        ]
+      }
+    },
+    {
       "version": "2.2.0",
       "date": "2026-12-26",
       "titles": {

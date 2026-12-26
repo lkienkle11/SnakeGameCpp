@@ -56,9 +56,9 @@ cat > "${APP_DIR}/Contents/Info.plist" <<'EOF'
   <key>CFBundleIdentifier</key>
   <string>com.lkienkle11.snakearena</string>
   <key>CFBundleVersion</key>
-  <string>2.2.0</string>
+  <string>2.3.0</string>
   <key>CFBundleShortVersionString</key>
-  <string>2.2.0</string>
+  <string>2.3.0</string>
   <key>CFBundleExecutable</key>
   <string>SnakeArena</string>
   <key>CFBundleIconFile</key>
@@ -86,17 +86,17 @@ codesign --verify --deep --strict --verbose=2 "${APP_DIR}"
 ln -s /Applications "${DMG_STAGE}/Applications"
 
 ARCH="$(uname -m)"
-OUT_DMG="${DIST_DIR}/SnakeArena-2.2.0-macos-${ARCH}.dmg"
-OUT_PKG="${DIST_DIR}/SnakeArena-2.2.0-macos-${ARCH}.pkg"
+OUT_DMG="${DIST_DIR}/SnakeArena-2.3.0-macos-${ARCH}.dmg"
+OUT_PKG="${DIST_DIR}/SnakeArena-2.3.0-macos-${ARCH}.pkg"
 rm -f "${OUT_DMG}" "${OUT_PKG}"
 
-hdiutil create -volname "Snake Arena 2.2.0" -srcfolder "${DMG_STAGE}" -fs HFS+ -ov -format UDZO "${OUT_DMG}"
+hdiutil create -volname "Snake Arena 2.3.0" -srcfolder "${DMG_STAGE}" -fs HFS+ -ov -format UDZO "${OUT_DMG}"
 echo "Built macOS DMG: ${OUT_DMG}"
 
 pkgbuild \
   --component "${APP_DIR}" \
   --install-location "/Applications" \
   --identifier "com.lkienkle11.snakearena.pkg" \
-  --version "2.2.0" \
+  --version "2.3.0" \
   "${OUT_PKG}"
 echo "Built macOS PKG Installer: ${OUT_PKG}"
