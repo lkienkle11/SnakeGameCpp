@@ -9,13 +9,21 @@ PKG_DIR="${ROOT_DIR}/.tmp/deb-pkg"
 mkdir -p "${BUILD_DIR}" "${DIST_DIR}"
 rm -rf "${PKG_DIR}"
 
-cmake -S "${ROOT_DIR}" -B "${BUILD_DIR}" \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DUSE_BUNDLED_SFML_SRC=ON \
-  -DSFML_USE_SYSTEM_DEPS=OFF
-cmake --build "${BUILD_DIR}" -j"$(nproc)"
-
-"${BUILD_DIR}/snake_unit_tests"
+if [ -n "${SNAKE_PREBUILT_BIN_DIR:-}" ] && [ -x "${SNAKE_PREBUILT_BIN_DIR}/SnakeGame" ]; then
+  echo "Using prebuilt Linux binary from ${SNAKE_PREBUILT_BIN_DIR}"
+  BIN_SRC="${SNAKE_PREBUILT_BIN_DIR}/SnakeGame"
+else
+  CMAKE_SFML_ARGS=(-DUSE_BUNDLED_SFML_SRC=ON -DSFML_USE_SYSTEM_DEPS=OFF)
+  if [ -n "${SNAKE_PREBUILT_SFML_DIR:-}" ]; then
+    CMAKE_SFML_ARGS=(-DSNAKE_PREBUILT_SFML_DIR="${SNAKE_PREBUILT_SFML_DIR}")
+  fi
+  cmake -S "${ROOT_DIR}" -B "${BUILD_DIR}" \
+    -DCMAKE_BUILD_TYPE=Release \
+    "${CMAKE_SFML_ARGS[@]}"
+  cmake --build "${BUILD_DIR}" -j"$(nproc)"
+  "${BUILD_DIR}/snake_unit_tests"
+  BIN_SRC="${BUILD_DIR}/SnakeGame"
+fi
 
 mkdir -p "${PKG_DIR}/DEBIAN" \
          "${PKG_DIR}/usr/local/bin" \
@@ -24,7 +32,7 @@ mkdir -p "${PKG_DIR}/DEBIAN" \
          "${PKG_DIR}/usr/share/icons/hicolor/256x256/apps" \
          "${PKG_DIR}/usr/share/icons/hicolor/512x512/apps"
 
-cp "${BUILD_DIR}/SnakeGame" "${PKG_DIR}/usr/local/share/snake-arena/SnakeGame"
+cp "${BIN_SRC}" "${PKG_DIR}/usr/local/share/snake-arena/SnakeGame"
 cp -r "${ROOT_DIR}/assets" "${PKG_DIR}/usr/local/share/snake-arena/assets"
 cp "${ROOT_DIR}/assets/icons/app_icon.png" "${PKG_DIR}/usr/share/icons/hicolor/256x256/apps/snake-arena.png"
 cp "${ROOT_DIR}/assets/icons/app_icon_512.png" "${PKG_DIR}/usr/share/icons/hicolor/512x512/apps/snake-arena.png"
@@ -53,7 +61,7 @@ EOF
 ARCH="$(dpkg --print-architecture)"
 cat > "${PKG_DIR}/DEBIAN/control" <<EOF
 Package: snake-arena
-Version: 2.3.0
+Version: 2.4.0
 Section: games
 Priority: optional
 Architecture: ${ARCH}
@@ -64,6 +72,6 @@ Description: Snake Arena 2D C++ SFML 3 Game with LAN P2P Multiplayer
  Hamiltonian-safe obstacle generation, and serverless P2P LAN multiplayer.
 EOF
 
-OUT_DEB="${DIST_DIR}/SnakeArena-2.3.0-linux-${ARCH}.deb"
+OUT_DEB="${DIST_DIR}/SnakeArena-2.4.0-linux-${ARCH}.deb"
 dpkg-deb --build --root-owner-group "${PKG_DIR}" "${OUT_DEB}"
 echo "Built Debian package: ${OUT_DEB}"

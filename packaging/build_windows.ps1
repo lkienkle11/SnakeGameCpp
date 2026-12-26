@@ -30,11 +30,11 @@ Copy-Item (Join-Path $BuildDir "assets") $WinBundle -Recurse -Force
 Copy-Item (Join-Path $WinBundle "*") $WinPkg -Recurse -Force
 
 # Also create single-file zip and Windows Setup Installer if Inno Setup (ISCC) is available
-$ZipOut = Join-Path $DistDir "SnakeArena-2.3.0-win64-portable.zip"
+$ZipOut = Join-Path $DistDir "SnakeArena-2.4.0-win64-portable.zip"
 if (Test-Path $ZipOut) { Remove-Item $ZipOut -Force }
 Compress-Archive -Path (Join-Path $WinBundle "*") -DestinationPath $ZipOut -Force
 
-$ExeOut = Join-Path $DistDir "SnakeArena-2.3.0-win64.exe"
+$ExeOut = Join-Path $DistDir "SnakeArena-2.4.0-win64.exe"
 Copy-Item (Join-Path $BuildDir "SnakeGame.exe") $ExeOut -Force
 
 $IsccCmd = Get-Command iscc -ErrorAction SilentlyContinue
@@ -46,7 +46,7 @@ if (-not $IsccCmd -and (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
 if ($IsccPath) {
     & $IsccPath (Join-Path $PSScriptRoot "windows_installer.iss")
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    Write-Output "Setup Installer: $(Join-Path $DistDir 'SnakeArena-2.3.0-win64-setup.exe')"
+    Write-Output "Setup Installer: $(Join-Path $DistDir 'SnakeArena-2.4.0-win64-setup.exe')"
 }
 
 Write-Output "Windows build staged at: $WinBundle"

@@ -56,6 +56,16 @@ std::vector<VersionEntry> builtinVersionHistory(const std::string& lang) {
     if (isEn) {
         return {
             {
+                "2.4.0",
+                "2026-12-26",
+                "Version 2.4.0 - CI/CD Pipeline Speedup & Cached Build Reuse",
+                {
+                    "Cached prebuilt static SFML 3.1.0 + codecs across Windows, Linux, and macOS (actions/cache) plus ccache on Linux.",
+                    "Eliminated duplicate Stage 2 CD C++ compilation by reusing verified Stage 1 CI binaries directly into packaging.",
+                    "Added PR concurrency cancellation and SNAKE_PREBUILT_SFML_DIR / SNAKE_PREBUILT_BIN_DIR support."
+                }
+            },
+            {
                 "2.3.0",
                 "2026-12-26",
                 "Version 2.3.0 - Windows/Linux Auto-Updater Fix & Single-Instance Guard",
@@ -147,6 +157,16 @@ std::vector<VersionEntry> builtinVersionHistory(const std::string& lang) {
         };
     }
     return {
+        {
+            "2.4.0",
+            "2026-12-26",
+            "Phiên bản 2.4.0 - Tối ưu tốc độ CI/CD & Tái sử dụng Build",
+            {
+                "Cache thư viện SFML 3.1.0 tĩnh đã build sẵn trên Windows, Linux và macOS (kèm ccache trên Linux), bỏ qua compile lại từ đầu.",
+                "Tái sử dụng trực tiếp binary đã pass Stage 1 CI sang Stage 2 CD đóng gói (.exe/.zip, .deb, .dmg/.pkg), không biên dịch lại 2 lần.",
+                "Bổ sung tự động hủy job PR cũ khi push mới và hỗ trợ SNAKE_PREBUILT_SFML_DIR / SNAKE_PREBUILT_BIN_DIR."
+            }
+        },
         {
             "2.3.0",
             "2026-12-26",

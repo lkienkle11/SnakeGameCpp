@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.26)
-project(SnakeGameCpp VERSION 2.3.0 LANGUAGES CXX)
+project(SnakeGameCpp VERSION 2.4.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -7,10 +7,23 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(USE_BUNDLED_SFML_SRC "Build SFML 3.1.0 directly from third_party/sfml-src" OFF)
+set(SNAKE_PREBUILT_SFML_DIR "" CACHE PATH "Optional preinstalled static SFML 3.1 prefix")
 
 find_package(Threads REQUIRED)
 
-if(WIN32 AND NOT USE_BUNDLED_SFML_SRC AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/sfml/lib/cmake/SFML/SFMLConfig.cmake")
+if(SNAKE_PREBUILT_SFML_DIR AND (EXISTS "${SNAKE_PREBUILT_SFML_DIR}/lib/cmake/SFML/SFMLConfig.cmake" OR EXISTS "${SNAKE_PREBUILT_SFML_DIR}/lib64/cmake/SFML/SFMLConfig.cmake"))
+    set(SFML_STATIC_LIBRARIES ON)
+    if(APPLE)
+        set(CMAKE_FIND_FRAMEWORK LAST)
+    endif()
+    if(MSVC)
+        set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    endif()
+    find_package(SFML 3.1 COMPONENTS Graphics Window System Audio Network REQUIRED CONFIG
+        PATHS "${SNAKE_PREBUILT_SFML_DIR}"
+        PATH_SUFFIXES lib/cmake/SFML lib64/cmake/SFML
+        NO_DEFAULT_PATH)
+elseif(WIN32 AND NOT USE_BUNDLED_SFML_SRC AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/sfml/lib/cmake/SFML/SFMLConfig.cmake")
     set(SFML_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/sfml/lib/cmake/SFML")
     find_package(SFML 3.1 COMPONENTS Graphics Window System Audio Network REQUIRED)
 else()
@@ -146,7 +159,7 @@ add_executable(p2p_cross_peer
 )
 target_link_libraries(p2p_cross_peer PRIVATE snake_core)
 
-if(WIN32 AND NOT USE_BUNDLED_SFML_SRC AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/sfml/lib/cmake/SFML/SFMLConfig.cmake")
+if(WIN32 AND NOT USE_BUNDLED_SFML_SRC AND NOT SNAKE_PREBUILT_SFML_DIR AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/sfml/lib/cmake/SFML/SFMLConfig.cmake")
     file(GLOB SFML_DLLS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/sfml/bin/*.dll")
     file(GLOB RUNTIME_DLLS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/runtime_dlls/*.dll")
     add_custom_command(TARGET SnakeGame POST_BUILD

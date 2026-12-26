@@ -8,12 +8,16 @@ on:
     tags: [ 'v*' ]
   workflow_dispatch:
 
+concurrency:
+  group: ci-cd-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: write
 
 jobs:
   # ============================================================================
-  # STAGE 1: CI - Symmetric Unit Tests across all 3 operating systems
+  # STAGE 1: CI - Cached SFML + Symmetric Unit Tests + Single Compile on 3 OSes
   # ============================================================================
   ci-windows:
     name: CI Unit Tests (Windows)
@@ -21,15 +25,51 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ilammy/msvc-dev-cmd@v1
-      - name: Configure & Build Unit Tests (Windows)
+      - name: Restore Prebuilt Static SFML Cache (Windows)
+        id: cache-sfml-win
+        uses: actions/cache@v4
+        with:
+          path: .deps/sfml
+          key: win-sfml-3.1.0-mt-v1-${{ hashFiles('third_party/sfml-src/**') }}
+      - name: Build Prebuilt Static SFML (Windows Cache Miss Only)
+        if: steps.cache-sfml-win.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DUSE_BUNDLED_SFML_SRC=ON -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
-          cmake --build build --target snake_unit_tests -j 8
+          $prefix = (Join-Path $PWD ".deps/sfml") -replace '\\','/'
+          cmake -S third_party/sfml-src -B .tmp/sfml-build -G Ninja -DCMAKE_BUILD_TYPE=Release `
+            -DBUILD_SHARED_LIBS=OFF -DSFML_BUILD_EXAMPLES=OFF -DSFML_BUILD_TEST_SUITE=OFF -DSFML_BUILD_DOC=OFF `
+            -DSFML_USE_SYSTEM_DEPS=OFF -DSFML_USE_STATIC_STD_LIBS=ON `
+            "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded$<$<CONFIG:Debug>:Debug>"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build .tmp/sfml-build -j 8
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --install .tmp/sfml-build --prefix "$prefix"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Configure & Build Targets (Windows)
+        shell: pwsh
+        run: |
+          $sfmlPrefix = (Resolve-Path ".deps/sfml").Path -replace '\\','/'
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release `
+            -DSNAKE_PREBUILT_SFML_DIR="$sfmlPrefix" `
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build --target snake_unit_tests SnakeGame p2p_cross_peer -j 8
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item -Recurse -Force assets build/assets
       - name: Run C++ Unit Tests
         shell: pwsh
-        run: .\build\snake_unit_tests.exe
+        run: |
+          .\build\snake_unit_tests.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload Windows Prebuilt Binaries for CD
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-bin
+          retention-days: 1
+          path: |
+            build/SnakeGame.exe
+            build/p2p_cross_peer.exe
 
   ci-linux:
     name: CI Unit Tests (Linux Ubuntu 20.04)
@@ -40,57 +80,127 @@ jobs:
       CC: gcc-10
       CXX: g++-10
     steps:
-      - name: Install Ubuntu 20.04 build dependencies & CMake 3.31
+      - name: Install Ubuntu 20.04 build dependencies, ccache & CMake 3.31
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y \
-            build-essential g++-10 ninja-build git pkg-config curl ca-certificates \
+            build-essential g++-10 ninja-build ccache git pkg-config curl ca-certificates \
             libx11-dev libxrandr-dev libxcursor-dev libxi-dev \
             libgl1-mesa-dev libudev-dev libasound2-dev
           curl -sSL https://github.com/Kitware/CMake/releases/download/v3.31.4/cmake-3.31.4-linux-x86_64.tar.gz | tar -xz -C /usr/local --strip-components=1
       - uses: actions/checkout@v4
-      - name: Configure & Build Unit Tests (Linux)
+      - name: Restore Prebuilt Static SFML Cache (Linux)
+        id: cache-sfml-linux
+        uses: actions/cache@v4
+        with:
+          path: .deps/sfml
+          key: linux-u20-sfml-3.1.0-v1-${{ hashFiles('third_party/sfml-src/**') }}
+      - name: Build Prebuilt Static SFML (Linux Cache Miss Only)
+        if: steps.cache-sfml-linux.outputs.cache-hit != 'true'
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DUSE_BUNDLED_SFML_SRC=ON -DSFML_USE_SYSTEM_DEPS=OFF
-          cmake --build build --target snake_unit_tests -j"$(nproc)"
+          cmake -S third_party/sfml-src -B .tmp/sfml-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=OFF -DSFML_BUILD_EXAMPLES=OFF -DSFML_BUILD_TEST_SUITE=OFF -DSFML_BUILD_DOC=OFF \
+            -DSFML_USE_SYSTEM_DEPS=OFF
+          cmake --build .tmp/sfml-build -j"$(nproc)"
+          cmake --install .tmp/sfml-build --prefix "${GITHUB_WORKSPACE}/.deps/sfml"
+      - name: Restore Ccache (Linux)
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: linux-u20-ccache-${{ github.sha }}
+          restore-keys: linux-u20-ccache-
+      - name: Configure & Build Targets (Linux)
+        run: |
+          export CCACHE_DIR="${GITHUB_WORKSPACE}/.ccache"
+          export CCACHE_MAXSIZE="256M"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DSNAKE_PREBUILT_SFML_DIR="${GITHUB_WORKSPACE}/.deps/sfml" \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake --build build --target snake_unit_tests SnakeGame p2p_cross_peer -j"$(nproc)"
           cp -r assets build/assets
+          ccache -s || true
       - name: Run C++ Unit Tests
         run: ./build/snake_unit_tests
+      - name: Upload Linux Prebuilt Binaries for CD
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-bin
+          retention-days: 1
+          path: |
+            build/SnakeGame
+            build/p2p_cross_peer
 
   ci-macos:
     name: CI Unit Tests (macOS Intel)
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
-      - name: Configure & Build Unit Tests (macOS)
+      - name: Restore Prebuilt Static SFML Cache (macOS)
+        id: cache-sfml-macos
+        uses: actions/cache@v4
+        with:
+          path: .deps/sfml
+          key: macos-x64-sfml-3.1.0-v1-${{ hashFiles('third_party/sfml-src/**') }}
+      - name: Build Prebuilt Static SFML (macOS Cache Miss Only)
+        if: steps.cache-sfml-macos.outputs.cache-hit != 'true'
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DUSE_BUNDLED_SFML_SRC=ON -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
-          cmake --build build --target snake_unit_tests -j"$(sysctl -n hw.ncpu)"
+          cmake -S third_party/sfml-src -B .tmp/sfml-build -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=OFF -DSFML_BUILD_EXAMPLES=OFF -DSFML_BUILD_TEST_SUITE=OFF -DSFML_BUILD_DOC=OFF \
+            -DSFML_USE_SYSTEM_DEPS=OFF -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
+          cmake --build .tmp/sfml-build -j"$(sysctl -n hw.ncpu)"
+          cmake --install .tmp/sfml-build --prefix "${GITHUB_WORKSPACE}/.deps/sfml"
+      - name: Configure & Build Targets (macOS)
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+            -DSNAKE_PREBUILT_SFML_DIR="${GITHUB_WORKSPACE}/.deps/sfml" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
+          cmake --build build --target snake_unit_tests SnakeGame p2p_cross_peer -j"$(sysctl -n hw.ncpu)"
           cp -R assets build/assets
       - name: Run C++ Unit Tests
         run: ./build/snake_unit_tests
+      - name: Upload macOS Prebuilt Binaries for CD
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-bin
+          retention-days: 1
+          path: |
+            build/SnakeGame
+            build/p2p_cross_peer
 
   # ============================================================================
-  # STAGE 2: CD - Seamless Build, Package & Release after all 3 OS CI pass
+  # STAGE 2: CD - Reuse Verified CI Binaries -> Package & P2P Verify (Zero Recompile)
   # ============================================================================
   cd-windows:
-    name: CD Build & Package (Windows)
+    name: CD Package & P2P Check (Windows)
     needs: [ci-windows, ci-linux, ci-macos]
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: ilammy/msvc-dev-cmd@v1
-      - name: Install Inno Setup 6 for Windows Setup Installer
-        shell: pwsh
-        run: choco install innosetup -y --no-progress
-      - name: Build, P2P Check & Package Windows (Win7+ Setup Installer & Portable ZIP)
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-bin
+          path: .tmp/win-prebuilt
+      - name: Restore Inno Setup 6 Cache
+        id: cache-inno
+        uses: actions/cache@v4
+        with:
+          path: C:\Program Files (x86)\Inno Setup 6
+          key: win-innosetup6-v1
+      - name: Install Inno Setup 6 (Cache Miss Only)
+        if: steps.cache-inno.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DUSE_BUNDLED_SFML_SRC=ON -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
-          cmake --build build -j 8
-          Copy-Item -Recurse -Force assets build/assets
-          $pHost = Start-Process -FilePath ".\build\p2p_cross_peer.exe" -ArgumentList @("host","CdWinHost","54007") -RedirectStandardOutput "cd_host.log" -PassThru -NoNewWindow
+          if (!(Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+      - name: P2P Check & Package Windows (Win7+ Setup Installer & Portable ZIP)
+        shell: pwsh
+        run: |
+          $pHost = Start-Process -FilePath ".\.tmp\win-prebuilt\p2p_cross_peer.exe" -ArgumentList @("host","CdWinHost","54007") -RedirectStandardOutput "cd_host.log" -PassThru -NoNewWindow
           $code = ""
           for ($i=0; $i -lt 40; $i++) {
             Start-Sleep -Milliseconds 150
@@ -100,48 +210,48 @@ jobs:
             }
           }
           if (-not $code) { throw "Host did not emit ROOM_CODE" }
-          .\build\p2p_cross_peer.exe guest CdWinGuest 54007 $code 127.0.0.1
+          .\.tmp\win-prebuilt\p2p_cross_peer.exe guest CdWinGuest 54007 $code 127.0.0.1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $pHost.WaitForExit(10000) | Out-Null
           if ($pHost.ExitCode -ne 0) { exit $pHost.ExitCode }
           New-Item -ItemType Directory -Force -Path dist/win-pkg | Out-Null
-          Copy-Item build/SnakeGame.exe dist/win-pkg/SnakeGame.exe
+          Copy-Item .tmp/win-prebuilt/SnakeGame.exe dist/win-pkg/SnakeGame.exe
           Copy-Item -Recurse assets dist/win-pkg/assets
-          Compress-Archive -Path dist/win-pkg/* -DestinationPath dist/SnakeArena-2.3.0-win64-portable.zip -Force
-          Copy-Item build/SnakeGame.exe dist/SnakeArena-2.3.0-win64.exe
+          Compress-Archive -Path dist/win-pkg/* -DestinationPath dist/SnakeArena-2.4.0-win64-portable.zip -Force
+          Copy-Item .tmp/win-prebuilt/SnakeGame.exe dist/SnakeArena-2.4.0-win64.exe
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" packaging/windows_installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
           name: windows-dist
+          retention-days: 1
           path: |
-            dist/SnakeArena-2.3.0-win64-setup.exe
-            dist/SnakeArena-2.3.0-win64.exe
-            dist/SnakeArena-2.3.0-win64-portable.zip
+            dist/SnakeArena-2.4.0-win64-setup.exe
+            dist/SnakeArena-2.4.0-win64.exe
+            dist/SnakeArena-2.4.0-win64-portable.zip
 
   cd-linux:
-    name: CD Build & Package (Linux .deb)
+    name: CD Package & P2P Check (Linux .deb)
     needs: [ci-windows, ci-linux, ci-macos]
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-22.04
     container:
       image: ubuntu:20.04
-    env:
-      CC: gcc-10
-      CXX: g++-10
     steps:
-      - name: Install Ubuntu 20.04 build dependencies & CMake 3.31
-        run: |
-          apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y \
-            build-essential g++-10 ninja-build git dpkg-dev pkg-config curl ca-certificates \
-            libx11-dev libxrandr-dev libxcursor-dev libxi-dev \
-            libgl1-mesa-dev libudev-dev libasound2-dev
-          curl -sSL https://github.com/Kitware/CMake/releases/download/v3.31.4/cmake-3.31.4-linux-x86_64.tar.gz | tar -xz -C /usr/local --strip-components=1
       - uses: actions/checkout@v4
-      - name: Build, Verify .deb & P2P Loopback (Ubuntu 20.04 compatible)
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-bin
+          path: .tmp/linux-prebuilt
+      - name: Package .deb, Verify Install & Run P2P Loopback
         run: |
-          bash packaging/build_linux_deb.sh
-          .tmp/linux-build/p2p_cross_peer host CdLinuxHost 54008 > cd_linux_host.log 2>&1 &
+          chmod +x .tmp/linux-prebuilt/SnakeGame .tmp/linux-prebuilt/p2p_cross_peer
+          SNAKE_PREBUILT_BIN_DIR="${GITHUB_WORKSPACE}/.tmp/linux-prebuilt" bash packaging/build_linux_deb.sh
+          dpkg-deb -I dist/SnakeArena-2.4.0-linux-*.deb
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y ./dist/SnakeArena-2.4.0-linux-*.deb
+          which snake-arena
+          .tmp/linux-prebuilt/p2p_cross_peer host CdLinuxHost 54008 > cd_linux_host.log 2>&1 &
           H_PID=$!
           CODE=""
           for i in $(seq 1 40); do
@@ -150,27 +260,30 @@ jobs:
             [ -n "$CODE" ] && break
           done
           test -n "$CODE"
-          .tmp/linux-build/p2p_cross_peer guest CdLinuxGuest 54008 "$CODE" 127.0.0.1
+          .tmp/linux-prebuilt/p2p_cross_peer guest CdLinuxGuest 54008 "$CODE" 127.0.0.1
           wait "$H_PID"
-          dpkg-deb -I dist/SnakeArena-2.3.0-linux-*.deb
-          apt-get install -y ./dist/SnakeArena-2.3.0-linux-*.deb
-          which snake-arena
       - uses: actions/upload-artifact@v4
         with:
           name: linux-dist
-          path: dist/SnakeArena-2.3.0-linux-*.deb
+          retention-days: 1
+          path: dist/SnakeArena-2.4.0-linux-*.deb
 
   cd-macos:
-    name: CD Build & Package (macOS .dmg / .pkg)
+    name: CD Package & P2P Check (macOS .dmg / .pkg)
     needs: [ci-windows, ci-linux, ci-macos]
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
-      - name: Build, P2P Check & Package .dmg/.pkg (macOS Intel x86_64)
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-bin
+          path: .tmp/macos-prebuilt
+      - name: Package .dmg/.pkg & Run P2P Check (macOS Intel x86_64)
         run: |
-          bash packaging/build_macos_dmg.sh
-          .tmp/macos-build/p2p_cross_peer host CdMacHost 54009 > cd_mac_host.log 2>&1 &
+          chmod +x .tmp/macos-prebuilt/SnakeGame .tmp/macos-prebuilt/p2p_cross_peer
+          SNAKE_PREBUILT_BIN_DIR="${GITHUB_WORKSPACE}/.tmp/macos-prebuilt" bash packaging/build_macos_dmg.sh
+          .tmp/macos-prebuilt/p2p_cross_peer host CdMacHost 54009 > cd_mac_host.log 2>&1 &
           H_PID=$!
           CODE=""
           for i in $(seq 1 40); do
@@ -179,17 +292,18 @@ jobs:
             [ -n "$CODE" ] && break
           done
           test -n "$CODE"
-          .tmp/macos-build/p2p_cross_peer guest CdMacGuest 54009 "$CODE" 127.0.0.1
+          .tmp/macos-prebuilt/p2p_cross_peer guest CdMacGuest 54009 "$CODE" 127.0.0.1
           wait "$H_PID"
       - uses: actions/upload-artifact@v4
         with:
           name: macos-dist
+          retention-days: 1
           path: |
-            dist/SnakeArena-2.3.0-macos*.dmg
-            dist/SnakeArena-2.3.0-macos*.pkg
+            dist/SnakeArena-2.4.0-macos*.dmg
+            dist/SnakeArena-2.4.0-macos*.pkg
 
   cd-release:
-    name: CD Deploy GitHub Release v2.3.0
+    name: CD Deploy GitHub Release v2.4.0
     needs: [cd-windows, cd-linux, cd-macos]
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
@@ -197,16 +311,16 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: all-artifacts
-      - name: Create GitHub Release v2.3.0
+      - name: Create GitHub Release v2.4.0
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.3.0
-          name: Snake Arena v2.3.0
+          tag_name: v2.4.0
+          name: Snake Arena v2.4.0
           body: |
-            ### Snake Arena v2.3.0
-            - **Reliable Cross-OS Auto-Updater (Windows, Linux & macOS)**: Replaced brittle Windows `.bat`/`timeout.exe`/`DETACHED_PROCESS` updater with UTF-8 BOM PowerShell updater (`Wait-Process`, `ZipFile`, automatic cleanup of old standalone `SnakeArena-*-win64.exe` or elevated Inno Setup upgrade + relaunch, plus `curl.exe` download fallback); hardened Linux `.deb` updater with `setsid` double-fork, `chmod 755/644` `_apt` sandbox fix, `dpkg`/`apt-get` + `pkexec`/terminal elevation + auto relaunch
-            - **True Cross-OS Single-Instance Enforcement**: Uses a fixed global OS lock + IPC wakeup channel (Windows Named Mutex + Named Pipe; macOS/Linux POSIX `flock` + `AF_UNIX` socket) completely independent of executable/bundle renaming
-            - **Instant Window Restore & Bring-to-Front**: Spam-clicking or relaunching the app from any renamed binary immediately wakes, unhides (`Cmd+H` / hidden window), de-minimizes, raises, and focuses the original single window across Windows, macOS, and Linux
+            ### Snake Arena v2.4.0
+            - **Fast Cached Cross-OS CI/CD Pipeline**: Prebuilt static SFML 3.1.0 + codecs (`FreeType`, `HarfBuzz`, `Ogg`, `Vorbis`, `FLAC`) cached via `actions/cache@v4` across Windows, Linux, and macOS, plus `ccache` on Linux and Inno Setup 6 caching on Windows
+            - **Zero-Rebuild Stage 1 CI → Stage 2 CD Reuse**: Verified binaries from Stage 1 CI are passed directly to Windows (`portable.zip`/`.exe`/Inno Setup), Linux (`.deb`), and macOS (`.dmg`/`.pkg`) packaging jobs without compiling twice
+            - **PR Concurrency Cancellation & Flexible Prebuilt Paths**: Automatically cancels superseded PR CI runs and adds `SNAKE_PREBUILT_SFML_DIR` / `SNAKE_PREBUILT_BIN_DIR` options across CMake and packaging scripts
           draft: false
           prerelease: false
           files: |
