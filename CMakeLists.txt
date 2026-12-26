@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.26)
-project(SnakeGameCpp VERSION 2.2.0 LANGUAGES CXX)
+project(SnakeGameCpp VERSION 2.3.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -45,6 +45,7 @@ add_library(snake_core STATIC
     src/Core/Settings.cpp
     src/Core/DataMigrator.cpp
     src/Core/SessionStore.cpp
+    src/Core/SingleInstance.cpp
     src/Core/MapGenerator.cpp
     src/Core/SnakeEngine.cpp
     src/Core/Leaderboard.cpp
@@ -84,11 +85,16 @@ elseif(APPLE)
     target_compile_definitions(snake_core PUBLIC SNAKE_APP_VERSION="${PROJECT_VERSION}")
 endif()
 
+if(APPLE)
+    enable_language(OBJCXX)
+endif()
+
 set(SNAKE_APP_SOURCES
     src/UI/TextRenderer.cpp
     src/UI/Icons.cpp
     src/UI/LogoRenderer.cpp
     src/UI/Widgets.cpp
+    src/UI/WindowFocus.cpp
     src/UI/App.cpp
     src/UI/AppScreensMenu.cpp
     src/UI/AppScreensPlay.cpp
@@ -96,11 +102,23 @@ set(SNAKE_APP_SOURCES
 )
 if(WIN32)
     list(APPEND SNAKE_APP_SOURCES assets/icons/app.rc)
+elseif(APPLE)
+    list(APPEND SNAKE_APP_SOURCES src/UI/MacWindowHelper.mm)
 endif()
 
 add_executable(SnakeGame ${SNAKE_APP_SOURCES})
 
 target_link_libraries(SnakeGame PRIVATE snake_core)
+
+if(APPLE)
+    target_link_libraries(SnakeGame PRIVATE "-framework Cocoa")
+elseif(UNIX)
+    find_package(X11)
+    if(X11_FOUND)
+        target_include_directories(SnakeGame PRIVATE ${X11_INCLUDE_DIR})
+        target_link_libraries(SnakeGame PRIVATE ${X11_LIBRARIES})
+    endif()
+endif()
 
 if(APPLE)
     set_target_properties(SnakeGame PROPERTIES

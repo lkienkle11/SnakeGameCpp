@@ -7,6 +7,7 @@
 #include "Core/MapGenerator.hpp"
 #include "Core/SessionStore.hpp"
 #include "Core/Settings.hpp"
+#include "Core/SingleInstance.hpp"
 #include "Core/SnakeEngine.hpp"
 #include "Core/Types.hpp"
 #include "Core/Utf8Utils.hpp"
@@ -381,7 +382,7 @@ TEST_CASE("VersionInfo parses semver, loads vi/en history, and async UpdateCheck
     auto enEntries = loadVersionHistory("assets", "en");
     REQUIRE(viEntries.size() >= 5);
     REQUIRE(enEntries.size() >= 5);
-    CHECK(viEntries[0].version == "2.2.0");
+    CHECK(viEntries[0].version == "2.3.0");
     CHECK(viEntries[0].title != enEntries[0].title);
 
     auto relNew = parseGitHubReleaseJson(
@@ -958,4 +959,73 @@ TEST_CASE("v2.2.0 ResponsiveLayout adapts cleanly across Mobile, Tablet, Compact
     sf::FloatRect deskMenu = responsivePanelRect(desk, 440.0f, 360.0f, 150.0f);
     CHECK(deskMenu.position.x == doctest::Approx(340.0f));
     CHECK(deskMenu.position.y == doctest::Approx(150.0f));
+}
+
+TEST_CASE("v2.3.0 Cross-OS Auto-Updater scripts, old-exe cleanup & SingleInstanceGuard") {
+    std::string selfExe = resolveCurrentExecutablePath();
+    CHECK_FALSE(selfExe.empty());
+    CHECK(std::filesystem::exists(selfExe));
+
+    // Windows Portable / Standalone script must avoid timeout.exe & remove old versioned standalone exe
+    std::string winPortScript = buildWindowsUpdaterPowerShellScript(
+        12345,
+        "C:\\Temp\\snake_update_1\\SnakeArena-2.3.0-win64-portable.zip",
+        "SnakeArena-2.3.0-win64-portable.zip",
+        "D:\\Downloads\\SnakeArena-2.1.0-win64.exe",
+        false);
+    CHECK(winPortScript.find("timeout ") == std::string::npos);
+    CHECK(winPortScript.find("Wait-Process") == std::string::npos);
+    CHECK(winPortScript.find("Get-Process -Id $oldPid") != std::string::npos);
+    CHECK(winPortScript.find("ZipFile") != std::string::npos);
+    CHECK(winPortScript.find("Remove-Item -LiteralPath $oldExePath") != std::string::npos);
+    CHECK(winPortScript.find("Start-Process -FilePath $relaunchExe") != std::string::npos);
+
+    // Windows Setup script must support /VERYSILENT + RunAs elevation fallback & relaunch
+    std::string winSetupScript = buildWindowsUpdaterPowerShellScript(
+        12345,
+        "C:\\Temp\\snake_update_2\\SnakeArena-2.3.0-win64-setup.exe",
+        "SnakeArena-2.3.0-win64-setup.exe",
+        "C:\\Program Files\\Snake Arena\\SnakeGame.exe",
+        true);
+    CHECK(winSetupScript.find("/VERYSILENT") != std::string::npos);
+    CHECK(winSetupScript.find("-Verb RunAs") != std::string::npos);
+    CHECK(winSetupScript.find("Start-Process -FilePath $relaunchExe") != std::string::npos);
+
+    // Linux .deb script must fix _apt permissions, use pkexec/sudo/terminal, and setsid relaunch
+    std::string linuxScript = buildLinuxUpdaterShellScript(
+        54321,
+        "/tmp/snake_update_3/SnakeArena-2.3.0-linux-amd64.deb",
+        "/tmp/snake_update_3",
+        "/usr/local/share/snake-arena/SnakeGame");
+    CHECK(linuxScript.find("chmod 755 \"$STAGE\"") != std::string::npos);
+    CHECK(linuxScript.find("chmod 644 \"$DEB\"") != std::string::npos);
+    CHECK(linuxScript.find("dpkg -i") != std::string::npos);
+    CHECK(linuxScript.find("pkexec") != std::string::npos);
+    CHECK(linuxScript.find("setsid snake-arena") != std::string::npos);
+
+    // SingleInstanceGuard: fixed app identity independent of executable name, signals activation on spam
+    std::string uniqueKey = "UNIT_TEST_SINGLE_" +
+                            std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    SingleInstanceGuard primary(uniqueKey);
+    REQUIRE(primary.acquireOrActivateExisting());
+    CHECK_FALSE(primary.consumeActivationRequest());
+
+    for (int spam = 0; spam < 3; ++spam) {
+        SingleInstanceGuard secondary(uniqueKey);
+        CHECK_FALSE(secondary.acquireOrActivateExisting());
+        bool gotSignal = false;
+        for (int i = 0; i < 40; ++i) {
+            if (primary.consumeActivationRequest()) {
+                gotSignal = true;
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(15));
+        }
+        CHECK(gotSignal);
+    }
+
+    primary.release();
+    SingleInstanceGuard nextPrimary(uniqueKey);
+    CHECK(nextPrimary.acquireOrActivateExisting());
+    nextPrimary.release();
 }

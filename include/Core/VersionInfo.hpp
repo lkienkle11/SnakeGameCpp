@@ -11,7 +11,7 @@
 namespace snake {
 
 #ifndef SNAKE_APP_VERSION
-#define SNAKE_APP_VERSION "2.2.0"
+#define SNAKE_APP_VERSION "2.3.0"
 #endif
 
 constexpr const char* kAppVersion = SNAKE_APP_VERSION;
@@ -107,6 +107,22 @@ bool downloadUrlToFile(const std::string& url,
                        uint64_t expectedBytes = 0,
                        const std::function<void(uint64_t, uint64_t)>& onProgress = nullptr,
                        std::string* outError = nullptr);
+
+// Resolves canonical UTF-8 path of the currently running executable on Windows, macOS, and Linux.
+std::string resolveCurrentExecutablePath();
+
+// Generates the detached PowerShell script used on Windows to wait for exit, install/replace/clean old version, and relaunch.
+std::string buildWindowsUpdaterPowerShellScript(uint32_t pid,
+                                               const std::string& packagePath,
+                                               const std::string& assetName,
+                                               const std::string& currentExePath,
+                                               bool isSetupInstaller);
+
+// Generates the detached POSIX shell script used on Linux to install .deb safely and relaunch.
+std::string buildLinuxUpdaterShellScript(long pid,
+                                         const std::string& packagePath,
+                                         const std::string& stageDir,
+                                         const std::string& currentExePath);
 
 class UpdateChecker {
 public:

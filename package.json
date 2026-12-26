@@ -1,6 +1,6 @@
 {
   "name": "snake-game-cpp",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "private": true,
   "description": "Modern 2D Snake Game in C++ with SFML 3, P2P LAN multiplayer, and Playwright E2E verification",
   "scripts": {

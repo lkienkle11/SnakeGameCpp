@@ -1,17 +1,12 @@
 #include "UI/App.hpp"
+#include "Core/SingleInstance.hpp"
+#include "Core/VersionInfo.hpp"
 #include <cstdlib>
+#include <filesystem>
 #include <string>
 
 #ifdef _WIN32
 #include <windows.h>
-#endif
-
-#if defined(__APPLE__)
-#include <mach-o/dyld.h>
-#include <filesystem>
-#elif defined(__linux__)
-#include <unistd.h>
-#include <filesystem>
 #endif
 
 int main(int argc, char** argv) {
@@ -19,11 +14,16 @@ int main(int argc, char** argv) {
     SetConsoleOutputCP(CP_UTF8);
 #endif
     snake::ui::AppOptions opts;
-    if (argc > 0 && argv[0]) {
+    std::string resolvedExe = snake::resolveCurrentExecutablePath();
+    if (!resolvedExe.empty()) {
+        opts.executablePath = resolvedExe;
+    } else if (argc > 0 && argv[0]) {
         opts.executablePath = argv[0];
     }
     bool hasDataFlag = false;
     bool hasAssetsFlag = false;
+    bool enforceSingleInstanceFlag = false;
+    std::string instanceKeyOverride;
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "--test-bridge" && i + 1 < argc) {
@@ -40,38 +40,50 @@ int main(int argc, char** argv) {
             opts.discoveryPort = static_cast<uint16_t>(std::atoi(argv[++i]));
         } else if (arg == "--update-url" && i + 1 < argc) {
             opts.updateUrl = argv[++i];
+        } else if (arg == "--enforce-single-instance") {
+            enforceSingleInstanceFlag = true;
+        } else if (arg == "--instance-key" && i + 1 < argc) {
+            instanceKeyOverride = argv[++i];
         }
     }
 
 #ifdef __APPLE__
     {
-        uint32_t sz = 0;
-        _NSGetExecutablePath(nullptr, &sz);
-        std::string exeBuf(sz, '\0');
-        if (_NSGetExecutablePath(exeBuf.data(), &sz) == 0) {
-            namespace fs = std::filesystem;
-            std::error_code ec;
-            fs::path exePath = fs::weakly_canonical(fs::path(exeBuf.c_str()), ec);
-            if (!ec) {
-                opts.executablePath = exePath.string();
-                fs::path bundleAssets = exePath.parent_path() / ".." / "Resources" / "assets";
-                if (fs::exists(bundleAssets, ec)) {
-                    if (!hasAssetsFlag) {
-                        opts.assetsDir = fs::weakly_canonical(bundleAssets, ec).string();
-                    }
-                    if (!hasDataFlag) {
-                        const char* home = std::getenv("HOME");
-                        if (home && *home) {
-                            fs::path appSupport = fs::path(home) / "Library" / "Application Support" / "SnakeArena";
-                            fs::create_directories(appSupport, ec);
-                            opts.dataDir = appSupport.string();
-                        }
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        fs::path exePath = fs::path(opts.executablePath);
+        if (!exePath.empty()) {
+            fs::path bundleAssets = exePath.parent_path() / ".." / "Resources" / "assets";
+            if (fs::exists(bundleAssets, ec)) {
+                if (!hasAssetsFlag) {
+                    opts.assetsDir = fs::weakly_canonical(bundleAssets, ec).string();
+                }
+                if (!hasDataFlag) {
+                    const char* home = std::getenv("HOME");
+                    if (home && *home) {
+                        fs::path appSupport = fs::path(home) / "Library" / "Application Support" / "SnakeArena";
+                        fs::create_directories(appSupport, ec);
+                        opts.dataDir = appSupport.string();
                     }
                 }
             }
         }
     }
 #endif
+
+    // Enforce single running instance across Windows, macOS, and Linux
+    // regardless of executable/bundle rename or working directory.
+    // Only headless Playwright multi-peer test launches (--test-bridge without --enforce-single-instance) bypass.
+    bool bypassSingleInstance = (opts.testBridgePort > 0) && !enforceSingleInstanceFlag;
+    snake::SingleInstanceGuard singleGuard(instanceKeyOverride.empty()
+                                               ? snake::SingleInstanceGuard::defaultKey()
+                                               : instanceKeyOverride);
+    if (!bypassSingleInstance) {
+        if (!singleGuard.acquireOrActivateExisting()) {
+            return 0;
+        }
+        opts.singleInstance = &singleGuard;
+    }
 
     snake::ui::App app(opts);
     return app.run();

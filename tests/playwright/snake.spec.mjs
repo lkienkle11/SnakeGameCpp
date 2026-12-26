@@ -438,10 +438,10 @@ test.describe('Snake Arena C++ SFML 3 E2E Verification', () => {
     const mockServer = http.createServer((req, res) => {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({
-        tag_name: 'v2.3.0',
-        name: 'Snake Arena v2.3.0',
-        body: '### Release v2.3.0\n- **Auto Updater** downloads & replaces directly without `manual steps`\n- Automatic data migration for old saves',
-        html_url: 'https://github.com/lkienkle11/SnakeGameCpp/releases/tag/v2.3.0'
+        tag_name: 'v2.4.0',
+        name: 'Snake Arena v2.4.0',
+        body: '### Release v2.4.0\n- **Auto Updater** downloads & replaces directly without `manual steps`\n- Automatic data migration for old saves',
+        html_url: 'https://github.com/lkienkle11/SnakeGameCpp/releases/tag/v2.4.0'
       }));
     });
     await new Promise((resolve) => mockServer.listen(0, '127.0.0.1', resolve));
@@ -464,9 +464,9 @@ test.describe('Snake Arena C++ SFML 3 E2E Verification', () => {
         await sleep(100);
       }
       const stUpd = await getState(page);
-      expect(stUpd.appVersion).toBe('2.2.0');
+      expect(stUpd.appVersion).toBe('2.3.0');
       expect(stUpd.updateAvailable).toBeTruthy();
-      expect(stUpd.latestVersion).toBe('v2.3.0');
+      expect(stUpd.latestVersion).toBe('v2.4.0');
       expect(stUpd.showUpdateModal).toBeTruthy();
       await page.screenshot({ path: path.join(ARTIFACTS_DIR, '18-update-available-modal.png') });
 
@@ -671,6 +671,62 @@ test.describe('Snake Arena C++ SFML 3 E2E Verification', () => {
       await page.screenshot({ path: path.join(ARTIFACTS_DIR, '31-tablet-lobby.png') });
     } finally {
       proc.kill();
+    }
+  });
+
+  test('7. Single-Instance Enforcement & Renamed Binary Activation Signal', async ({ page }) => {
+    const dataDir = path.join(ROOT, '.tmp', 'e2e_run7_single');
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.writeFileSync(path.join(dataDir, 'setting.json'), JSON.stringify({
+      ingameName: 'SingleOwner',
+      language: 'vi'
+    }));
+
+    const instKey = `E2E_SINGLE_${Date.now()}`;
+    const port = 18108;
+    const proc = launchGameInstance(port, dataDir, 54097, [
+      '--enforce-single-instance', '--instance-key', instKey
+    ]);
+
+    const renamedExe = path.join(path.dirname(EXE), 'RenamedCustomSnake.exe');
+    fs.copyFileSync(EXE, renamedExe);
+
+    try {
+      await waitForBridge(port);
+      await page.goto(`http://127.0.0.1:${port}/`);
+      await waitForScreen(page, 'MainMenu');
+      expect((await getState(page)).windowActivationCount).toBe(0);
+
+      // Launch renamed copy twice to simulate spam-clicking an app renamed by the user
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        const exitCode = await new Promise((resolve, reject) => {
+          const dup = spawn(
+            renamedExe,
+            ['--headless', '--data-dir', dataDir, '--assets-dir', ASSETS, '--enforce-single-instance', '--instance-key', instKey],
+            { cwd: ROOT, stdio: 'ignore' }
+          );
+          const timer = setTimeout(() => {
+            dup.kill();
+            reject(new Error(`Duplicate renamed instance #${attempt} did not exit quickly`));
+          }, 5000);
+          dup.on('exit', (code) => {
+            clearTimeout(timer);
+            resolve(code);
+          });
+        });
+        expect(exitCode).toBe(0);
+      }
+
+      // Wait briefly for primary loop to consume both IPC activation requests
+      for (let i = 0; i < 30; i++) {
+        if ((await getState(page)).windowActivationCount >= 2) break;
+        await sleep(50);
+      }
+      expect((await getState(page)).windowActivationCount).toBeGreaterThanOrEqual(2);
+    } finally {
+      proc.kill();
+      fs.rmSync(renamedExe, { force: true });
     }
   });
 });
