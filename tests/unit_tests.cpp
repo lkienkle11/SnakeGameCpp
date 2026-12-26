@@ -382,7 +382,7 @@ TEST_CASE("VersionInfo parses semver, loads vi/en history, and async UpdateCheck
     auto enEntries = loadVersionHistory("assets", "en");
     REQUIRE(viEntries.size() >= 5);
     REQUIRE(enEntries.size() >= 5);
-    CHECK(viEntries[0].version == "2.3.0");
+    CHECK(viEntries[0].version == kAppVersion);
     CHECK(viEntries[0].title != enEntries[0].title);
 
     auto relNew = parseGitHubReleaseJson(
@@ -559,8 +559,8 @@ TEST_CASE("v2.0.0 P2P room collision disambiguation, mutual pause, and reconnect
     // 1. Two hosts on the same LAN with the SAME 6-digit code -> SelectRoom lists both uniquely
     {
         P2PManager h1, h2;
-        REQUIRE(h1.createRoom("HostOne", 54004, "777888"));
-        REQUIRE(h2.createRoom("HostTwo", 54005, "777888"));
+        REQUIRE(h1.createRoom("HostOne", 0, "777888"));
+        REQUIRE(h2.createRoom("HostTwo", 0, "777888"));
         CHECK(h1.snapshot().roomUid != h2.snapshot().roomUid);
 
         P2PManager guest;
@@ -1028,4 +1028,15 @@ TEST_CASE("v2.3.0 Cross-OS Auto-Updater scripts, old-exe cleanup & SingleInstanc
     SingleInstanceGuard nextPrimary(uniqueKey);
     CHECK(nextPrimary.acquireOrActivateExisting());
     nextPrimary.release();
+}
+
+TEST_CASE("v2.4.0 Release metadata & semver ordering") {
+    CHECK(std::string(kAppVersion) == "2.4.0");
+    CHECK(compareSemver(parseSemver("2.3.0"), parseSemver("2.4.0")) < 0);
+    auto viEntries = loadVersionHistory("assets", "vi");
+    auto enEntries = loadVersionHistory("assets", "en");
+    REQUIRE_FALSE(viEntries.empty());
+    REQUIRE_FALSE(enEntries.empty());
+    CHECK(viEntries.front().version == "2.4.0");
+    CHECK(enEntries.front().version == "2.4.0");
 }

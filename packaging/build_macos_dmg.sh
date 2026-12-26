@@ -10,19 +10,28 @@ APP_DIR="${DMG_STAGE}/Snake Arena.app"
 mkdir -p "${BUILD_DIR}" "${DIST_DIR}"
 rm -rf "${DMG_STAGE}"
 
-cmake -S "${ROOT_DIR}" -B "${BUILD_DIR}" \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DUSE_BUNDLED_SFML_SRC=ON \
-  -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
-cmake --build "${BUILD_DIR}" -j"$(sysctl -n hw.ncpu)"
-
-"${BUILD_DIR}/snake_unit_tests"
+if [ -n "${SNAKE_PREBUILT_BIN_DIR:-}" ] && [ -x "${SNAKE_PREBUILT_BIN_DIR}/SnakeGame" ]; then
+  echo "Using prebuilt macOS binary from ${SNAKE_PREBUILT_BIN_DIR}"
+  BIN_SRC="${SNAKE_PREBUILT_BIN_DIR}/SnakeGame"
+else
+  CMAKE_SFML_ARGS=(-DUSE_BUNDLED_SFML_SRC=ON)
+  if [ -n "${SNAKE_PREBUILT_SFML_DIR:-}" ]; then
+    CMAKE_SFML_ARGS=(-DSNAKE_PREBUILT_SFML_DIR="${SNAKE_PREBUILT_SFML_DIR}")
+  fi
+  cmake -S "${ROOT_DIR}" -B "${BUILD_DIR}" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
+    "${CMAKE_SFML_ARGS[@]}"
+  cmake --build "${BUILD_DIR}" -j"$(sysctl -n hw.ncpu)"
+  "${BUILD_DIR}/snake_unit_tests"
+  BIN_SRC="${BUILD_DIR}/SnakeGame"
+fi
 
 mkdir -p "${APP_DIR}/Contents/MacOS" \
          "${APP_DIR}/Contents/Resources"
 
 # Install native Mach-O binary directly as CFBundleExecutable (no bash wrapper)
-cp "${BUILD_DIR}/SnakeGame" "${APP_DIR}/Contents/MacOS/SnakeArena"
+cp "${BIN_SRC}" "${APP_DIR}/Contents/MacOS/SnakeArena"
 chmod +x "${APP_DIR}/Contents/MacOS/SnakeArena"
 cp -R "${ROOT_DIR}/assets" "${APP_DIR}/Contents/Resources/assets"
 
@@ -56,9 +65,9 @@ cat > "${APP_DIR}/Contents/Info.plist" <<'EOF'
   <key>CFBundleIdentifier</key>
   <string>com.lkienkle11.snakearena</string>
   <key>CFBundleVersion</key>
-  <string>2.3.0</string>
+  <string>2.4.0</string>
   <key>CFBundleShortVersionString</key>
-  <string>2.3.0</string>
+  <string>2.4.0</string>
   <key>CFBundleExecutable</key>
   <string>SnakeArena</string>
   <key>CFBundleIconFile</key>
@@ -86,17 +95,17 @@ codesign --verify --deep --strict --verbose=2 "${APP_DIR}"
 ln -s /Applications "${DMG_STAGE}/Applications"
 
 ARCH="$(uname -m)"
-OUT_DMG="${DIST_DIR}/SnakeArena-2.3.0-macos-${ARCH}.dmg"
-OUT_PKG="${DIST_DIR}/SnakeArena-2.3.0-macos-${ARCH}.pkg"
+OUT_DMG="${DIST_DIR}/SnakeArena-2.4.0-macos-${ARCH}.dmg"
+OUT_PKG="${DIST_DIR}/SnakeArena-2.4.0-macos-${ARCH}.pkg"
 rm -f "${OUT_DMG}" "${OUT_PKG}"
 
-hdiutil create -volname "Snake Arena 2.3.0" -srcfolder "${DMG_STAGE}" -fs HFS+ -ov -format UDZO "${OUT_DMG}"
+hdiutil create -volname "Snake Arena 2.4.0" -srcfolder "${DMG_STAGE}" -fs HFS+ -ov -format UDZO "${OUT_DMG}"
 echo "Built macOS DMG: ${OUT_DMG}"
 
 pkgbuild \
   --component "${APP_DIR}" \
   --install-location "/Applications" \
   --identifier "com.lkienkle11.snakearena.pkg" \
-  --version "2.3.0" \
+  --version "2.4.0" \
   "${OUT_PKG}"
 echo "Built macOS PKG Installer: ${OUT_PKG}"

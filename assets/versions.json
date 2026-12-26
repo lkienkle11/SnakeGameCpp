@@ -1,6 +1,26 @@
 {
   "versions": [
     {
+      "version": "2.4.0",
+      "date": "2026-12-26",
+      "titles": {
+        "vi": "v2.4.0 — Tối ưu tốc độ CI/CD đa nền tảng & Tái sử dụng Build",
+        "en": "v2.4.0 — Fast Cross-OS CI/CD Pipeline & Cached Build Reuse"
+      },
+      "notes": {
+        "vi": [
+          "Tái cấu trúc quy trình CI/CD với prebuilt static SFML 3.1.0 được cache theo nguồn trên cả Windows, macOS và Linux, tránh clone & compile lại FreeType/HarfBuzz/Ogg/Vorbis/FLAC ở mỗi lượt.",
+          "Tái sử dụng trực tiếp binary đã kiểm thử ở Stage 1 CI sang Stage 2 CD đóng gói (.exe/.zip, .deb, .dmg/.pkg), loại bỏ build trùng lặp và rút gọn môi trường đóng gói Linux/Windows.",
+          "Thêm concurrency hủy job PR cũ khi có commit mới và hỗ trợ biến SNAKE_PREBUILT_SFML_DIR / SNAKE_PREBUILT_BIN_DIR trong CMake và script đóng gói."
+        ],
+        "en": [
+          "Added cross-OS actions/cache for prebuilt static SFML 3.1.0 + codecs across Windows, Linux, and macOS, plus ccache on Linux.",
+          "Eliminated duplicate Stage 2 CD C++ compilation by reusing verified Stage 1 CI binaries directly into Windows, .deb, and .dmg/.pkg packaging.",
+          "Added PR concurrency cancellation and SNAKE_PREBUILT_SFML_DIR / SNAKE_PREBUILT_BIN_DIR support in CMake and packaging scripts."
+        ]
+      }
+    },
+    {
       "version": "2.3.0",
       "date": "2026-12-26",
       "titles": {
