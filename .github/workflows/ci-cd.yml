@@ -30,16 +30,19 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .deps/sfml
-          key: win-sfml-3.1.0-mt-v1-${{ hashFiles('third_party/sfml-src/**') }}
+          key: win-sfml-3.1.0-mt-v2
       - name: Build Prebuilt Static SFML (Windows Cache Miss Only)
         if: steps.cache-sfml-win.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           $prefix = (Join-Path $PWD ".deps/sfml") -replace '\\','/'
-          cmake -S third_party/sfml-src -B .tmp/sfml-build -G Ninja -DCMAKE_BUILD_TYPE=Release `
+          if (Test-Path ".tmp/sfml-src") { Remove-Item -Recurse -Force ".tmp/sfml-src" }
+          git clone --depth 1 --branch 3.1.0 https://github.com/SFML/SFML.git .tmp/sfml-src
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake -S .tmp/sfml-src -B .tmp/sfml-build -G Ninja -DCMAKE_BUILD_TYPE=Release `
             -DBUILD_SHARED_LIBS=OFF -DSFML_BUILD_EXAMPLES=OFF -DSFML_BUILD_TEST_SUITE=OFF -DSFML_BUILD_DOC=OFF `
             -DSFML_USE_SYSTEM_DEPS=OFF -DSFML_USE_STATIC_STD_LIBS=ON `
-            "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded$<$<CONFIG:Debug>:Debug>"
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build .tmp/sfml-build -j 8
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -94,11 +97,13 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .deps/sfml
-          key: linux-u20-sfml-3.1.0-v1-${{ hashFiles('third_party/sfml-src/**') }}
+          key: linux-u20-sfml-3.1.0-v2
       - name: Build Prebuilt Static SFML (Linux Cache Miss Only)
         if: steps.cache-sfml-linux.outputs.cache-hit != 'true'
         run: |
-          cmake -S third_party/sfml-src -B .tmp/sfml-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+          rm -rf .tmp/sfml-src
+          git clone --depth 1 --branch 3.1.0 https://github.com/SFML/SFML.git .tmp/sfml-src
+          cmake -S .tmp/sfml-src -B .tmp/sfml-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_SHARED_LIBS=OFF -DSFML_BUILD_EXAMPLES=OFF -DSFML_BUILD_TEST_SUITE=OFF -DSFML_BUILD_DOC=OFF \
             -DSFML_USE_SYSTEM_DEPS=OFF
           cmake --build .tmp/sfml-build -j"$(nproc)"
@@ -142,11 +147,13 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .deps/sfml
-          key: macos-x64-sfml-3.1.0-v1-${{ hashFiles('third_party/sfml-src/**') }}
+          key: macos-x64-sfml-3.1.0-v2
       - name: Build Prebuilt Static SFML (macOS Cache Miss Only)
         if: steps.cache-sfml-macos.outputs.cache-hit != 'true'
         run: |
-          cmake -S third_party/sfml-src -B .tmp/sfml-build -DCMAKE_BUILD_TYPE=Release \
+          rm -rf .tmp/sfml-src
+          git clone --depth 1 --branch 3.1.0 https://github.com/SFML/SFML.git .tmp/sfml-src
+          cmake -S .tmp/sfml-src -B .tmp/sfml-build -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_SHARED_LIBS=OFF -DSFML_BUILD_EXAMPLES=OFF -DSFML_BUILD_TEST_SUITE=OFF -DSFML_BUILD_DOC=OFF \
             -DSFML_USE_SYSTEM_DEPS=OFF -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
           cmake --build .tmp/sfml-build -j"$(sysctl -n hw.ncpu)"
