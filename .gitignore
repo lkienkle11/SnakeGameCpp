@@ -16,7 +16,8 @@ test-results/
 playwright-report/
 
 # IDE & OS
-.vscode/
+.vscode/*
+!.vscode/settings.json
 .vs/
 *.user
 *.suo
