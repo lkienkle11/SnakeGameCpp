@@ -11,7 +11,8 @@ public:
                      const TextRenderer& text,
                      sf::Vector2f centerTop,
                      float animTime,
-                     float alphaScale = 1.0f);
+                     float alphaScale = 1.0f,
+                     float scale = 1.0f);
 };
 
 } // namespace snake::ui

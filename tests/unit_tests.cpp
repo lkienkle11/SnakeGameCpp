@@ -12,6 +12,7 @@
 #include "Core/Utf8Utils.hpp"
 #include "Core/VersionInfo.hpp"
 #include "Network/P2PManager.hpp"
+#include "UI/ResponsiveLayout.hpp"
 #include "UI/Widgets.hpp"
 #include <SFML/Window/Keyboard.hpp>
 #include <httplib.h>
@@ -380,7 +381,7 @@ TEST_CASE("VersionInfo parses semver, loads vi/en history, and async UpdateCheck
     auto enEntries = loadVersionHistory("assets", "en");
     REQUIRE(viEntries.size() >= 5);
     REQUIRE(enEntries.size() >= 5);
-    CHECK(viEntries[0].version == "2.1.0");
+    CHECK(viEntries[0].version == "2.2.0");
     CHECK(viEntries[0].title != enEntries[0].title);
 
     auto relNew = parseGitHubReleaseJson(
@@ -905,4 +906,56 @@ TEST_CASE("v2.1.0 P2PManager blocks mismatched app versions on join") {
 
     host.consumeVersionMismatchNotice();
     CHECK(host.snapshot().peerVersionMismatchNotice.empty());
+}
+
+TEST_CASE("v2.2.0 ResponsiveLayout adapts cleanly across Mobile, Tablet, Compact and Desktop viewports") {
+    using namespace snake::ui;
+
+    CHECK(classifyDeviceWidth(360.0f) == DeviceClass::Mobile);
+    CHECK(classifyDeviceWidth(390.0f) == DeviceClass::Mobile);
+    CHECK(classifyDeviceWidth(599.0f) == DeviceClass::Mobile);
+    CHECK(classifyDeviceWidth(600.0f) == DeviceClass::Tablet);
+    CHECK(classifyDeviceWidth(768.0f) == DeviceClass::Tablet);
+    CHECK(classifyDeviceWidth(959.0f) == DeviceClass::Tablet);
+    CHECK(classifyDeviceWidth(960.0f) == DeviceClass::Desktop);
+    CHECK(classifyDeviceWidth(1120.0f) == DeviceClass::Desktop);
+    CHECK(classifyDeviceWidth(1440.0f) == DeviceClass::Desktop);
+
+    // 1. Mobile portrait 390x844 stays 1:1 with Mobile breakpoint
+    UiViewportMetrics mob = computeUiMetrics(390.0f, 844.0f);
+    CHECK(mob.isMobile());
+    CHECK(mob.viewW == doctest::Approx(390.0f));
+    CHECK(mob.viewH == doctest::Approx(844.0f));
+    sf::FloatRect mobCard = responsivePanelRect(mob, 640.0f, 436.0f, 148.0f);
+    CHECK(mobCard.position.x >= mob.outerMargin() - 0.1f);
+    CHECK(mobCard.position.x + mobCard.size.x <= mob.viewW - mob.outerMargin() + 0.1f);
+    CHECK(mobCard.position.y >= mob.logoReservedBottom() - 0.1f);
+    CHECK(mobCard.position.y + mobCard.size.y <= mob.viewH - mob.outerMargin() + 0.1f);
+
+    // 2. Portrait Tablet 768x1024 uses 1:1 Tablet breakpoint and expands cleanly
+    UiViewportMetrics tab = computeUiMetrics(768.0f, 1024.0f);
+    CHECK(tab.isTablet());
+    CHECK(tab.viewW == doctest::Approx(768.0f));
+    CHECK(tab.viewH == doctest::Approx(1024.0f));
+    sf::FloatRect tabSettings = responsivePanelRect(tab, 960.0f, 620.0f, 130.0f);
+    CHECK(tabSettings.size.x == doctest::Approx(768.0f - tab.outerMargin() * 2.0f));
+    CHECK(tabSettings.position.y + tabSettings.size.y <= tab.viewH - tab.outerMargin() + 0.1f);
+
+    // 3. Compact landscape 800x520 preserves aspect ratio & fits vertical forms >= 640 logical height
+    UiViewportMetrics comp = computeUiMetrics(800.0f, 520.0f);
+    CHECK(comp.viewH == doctest::Approx(640.0f));
+    CHECK(comp.viewW > 900.0f);
+    sf::FloatRect compModal = responsiveModalRect(comp, 760.0f, 532.0f);
+    CHECK(compModal.position.x >= 0.0f);
+    CHECK(compModal.position.y >= 0.0f);
+    CHECK(compModal.position.y + compModal.size.y <= comp.viewH + 0.1f);
+
+    // 4. Desktop default 1120x700 keeps exact canonical geometry
+    UiViewportMetrics desk = computeUiMetrics(1120.0f, 700.0f);
+    CHECK(desk.isDesktop());
+    CHECK(desk.viewW == doctest::Approx(1120.0f));
+    CHECK(desk.viewH == doctest::Approx(700.0f));
+    sf::FloatRect deskMenu = responsivePanelRect(desk, 440.0f, 360.0f, 150.0f);
+    CHECK(deskMenu.position.x == doctest::Approx(340.0f));
+    CHECK(deskMenu.position.y == doctest::Approx(150.0f));
 }

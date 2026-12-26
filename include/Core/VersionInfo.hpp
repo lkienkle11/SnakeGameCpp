@@ -11,7 +11,7 @@
 namespace snake {
 
 #ifndef SNAKE_APP_VERSION
-#define SNAKE_APP_VERSION "2.1.0"
+#define SNAKE_APP_VERSION "2.2.0"
 #endif
 
 constexpr const char* kAppVersion = SNAKE_APP_VERSION;

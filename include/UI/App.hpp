@@ -8,6 +8,7 @@
 #include "Core/SnakeEngine.hpp"
 #include "Core/VersionInfo.hpp"
 #include "Network/P2PManager.hpp"
+#include "UI/ResponsiveLayout.hpp"
 #include "UI/TextRenderer.hpp"
 #include "UI/Widgets.hpp"
 
@@ -81,6 +82,7 @@ private:
     void processBridgeInputs(sf::RenderWindow* window);
     void handleResize(unsigned int w, unsigned int h);
     sf::View computeUiView() const;
+    UiViewportMetrics uiMetrics() const { return computeUiMetrics(windowW_, windowH_); }
     sf::Vector2f mapPixelToCurrentView(sf::Vector2i pixel) const;
     void handleKeyPressed(int sfmlKeyCode, bool ctrl = false, bool shift = false);
     void handleTextEntered(const std::string& utf8Char);

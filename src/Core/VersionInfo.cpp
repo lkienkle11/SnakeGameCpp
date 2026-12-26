@@ -51,6 +51,16 @@ std::vector<VersionEntry> builtinVersionHistory(const std::string& lang) {
     if (isEn) {
         return {
             {
+                "2.2.0",
+                "2026-12-26",
+                "Version 2.2.0 - Mobile & Tablet Responsive UI + Header Overlap Fix",
+                {
+                    "Added full Mobile (<600px), Tablet (600-959px), and Desktop responsive layouts across Menu, Settings, 2P Lobby, Modals, and Gameplay HUD.",
+                    "Fixed long Version History titles colliding with release dates via bold-width wrapping.",
+                    "Added adaptive logo scaling, narrow stacked action rows, and collision-free mobile gameplay HUD."
+                }
+            },
+            {
                 "2.1.0",
                 "2026-12-26",
                 "Version 2.1.0 - In-App Auto-Updater, Data Migration & 2P Version Guard",
@@ -122,6 +132,16 @@ std::vector<VersionEntry> builtinVersionHistory(const std::string& lang) {
         };
     }
     return {
+        {
+            "2.2.0",
+            "2026-12-26",
+            "Phiên bản 2.2.0 - Giao diện Responsive đa thiết bị & Sửa chồng chữ Lịch sử",
+            {
+                "Nâng cấp responsive cho Mobile (<600px), Tablet (600-959px) và Desktop trên mọi màn hình Menu, Cài đặt, Sảnh chờ 2P, Modal và Gameplay HUD.",
+                "Sửa lỗi tiêu đề phiên bản dài bị ghi đè lên ngày tháng ở danh sách bản cập nhật.",
+                "Tự động thu phóng logo, chia hàng nút gọn trên màn hình nhỏ và chống đè chữ HUD khi chơi."
+            }
+        },
         {
             "2.1.0",
             "2026-12-26",
