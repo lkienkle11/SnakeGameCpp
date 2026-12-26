@@ -1,6 +1,32 @@
 {
   "versions": [
     {
+      "version": "2.0.0",
+      "date": "2026-12-26",
+      "titles": {
+        "vi": "v2.0.0 — Tạm ngừng (Pause), Delay đếm ngược, Khôi phục trận đấu & Chống trùng phím/mã phòng",
+        "en": "v2.0.0 — Pause, Countdown Delay, Crash Restore/Reconnect & Duplicate Key/Room Guard"
+      },
+      "notes": {
+        "vi": [
+          "Cài đặt Điều khiển: Chống trùng phím realtime với biểu tượng tam giác đỏ cảnh báo ở Menu chính, tab Điều khiển và nút Bắt đầu.",
+          "Thêm nút & phím tắt Pause game (mặc định P, tùy chỉnh được) cho cả 1P và 2P (có thời gian chờ đối phương xác nhận 10–180s).",
+          "Thêm thời gian Delay đếm ngược trước khi vào game, sau Pause và sau khi khôi phục (Không set / 3s / 5s / 10s / 15s).",
+          "Thêm tab Hệ thống (Bật/Tắt khôi phục phiên 1P khi thoát đột ngột) và cơ chế chờ kết nối lại 2P (60–600s) khôi phục toàn bộ trạng thái.",
+          "Nâng cấp sảnh chờ 2P hiển thị thông tin trận đấu theo hàng dọc căn trái có cuộn dọc Y và định danh roomUid tránh trùng mã phòng 6 số trên cùng LAN.",
+          "Hỗ trợ nhập liệu chỉ-số bao gồm cả chữ số quốc tế Unicode (Fullwidth, Ả Rập, Thái...) cho mã phòng, mm:ss và thời gian tùy chỉnh."
+        ],
+        "en": [
+          "Controls validation: Real-time duplicate key prevention with red warning triangle badges on Main Menu, Controls tab, and Start guard.",
+          "Added Pause button & customizable shortcut (default P) for both 1P and 2P (with configurable 10–180s opponent confirmation wait).",
+          "Added Pre-Game / Post-Pause / Post-Restore countdown Delay (Not set / 3s / 5s / 10s / 15s).",
+          "Added System tab (toggle 1P unexpected-exit session restore) and 2P reconnect wait (60–600s) restoring full snakes, scores, timer & pause state.",
+          "Redesigned 2P Lobby match info as a left-aligned vertical scrollable list and added unique roomUid disambiguation for duplicate 6-digit codes on LAN.",
+          "Upgraded DigitsOnly inputs to accept international Unicode decimal digits while strictly blocking letters and symbols."
+        ]
+      }
+    },
+    {
       "version": "1.3.0",
       "date": "2026-12-25",
       "titles": {

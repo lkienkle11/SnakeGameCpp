@@ -48,7 +48,7 @@ bool isCodepointAllowed(char32_t cp, TextFilterMode mode) {
         case TextFilterMode::AnyUtf8:
             return true;
         case TextFilterMode::DigitsOnly:
-            return cp >= '0' && cp <= '9';
+            return unicodeDecimalDigit(cp) >= 0;
         case TextFilterMode::HexColor:
             return cp == '#' || (cp >= '0' && cp <= '9') ||
                    (cp >= 'a' && cp <= 'f') || (cp >= 'A' && cp <= 'F');
@@ -206,7 +206,12 @@ bool handleTextInputText(TextInputState& state, const std::string& utf8Text) {
     std::vector<char32_t> filtered;
     for (char32_t cp : incoming) {
         if (isCodepointAllowed(cp, state.filter)) {
-            filtered.push_back(cp);
+            if (state.filter == TextFilterMode::DigitsOnly) {
+                int d = unicodeDecimalDigit(cp);
+                filtered.push_back(static_cast<char32_t>('0' + d));
+            } else {
+                filtered.push_back(cp);
+            }
         }
     }
     if (filtered.empty()) return false;
@@ -340,19 +345,31 @@ bool drawButton(sf::RenderTarget& target,
         labelColor.a = 120;
     }
 
+    if (style.activeGlow && enabled) {
+        baseFill = sf::Color(245, 158, 11, 210);
+        hoverFill = sf::Color(251, 191, 36, 235);
+        baseBorder = sf::Color(253, 224, 71, 220);
+        hoverBorder = sf::Color::White;
+        labelColor = sf::Color(15, 23, 42);
+    }
+
     sf::Color fill = lerpColor(baseFill, hoverFill, state.hoverT);
     sf::Color border = lerpColor(baseBorder, hoverBorder, state.hoverT);
 
-    if (style.variant == ButtonStyle::Variant::Primary && enabled) {
+    if ((style.variant == ButtonStyle::Variant::Primary || style.activeGlow) && enabled) {
+        sf::Color glowCol = style.activeGlow
+                                ? sf::Color(245, 158, 11, static_cast<uint8_t>(55 + 40 * state.hoverT))
+                                : sf::Color(16, 185, 129, static_cast<uint8_t>(36 + 30 * state.hoverT));
         sf::FloatRect glowRect{{drawRect.position.x - 2, drawRect.position.y + 2},
                                {drawRect.size.x + 4, drawRect.size.y + 4}};
-        drawRoundedRect(target, glowRect, 14.0f, sf::Color(16, 185, 129, static_cast<uint8_t>(36 + 30 * state.hoverT)));
+        drawRoundedRect(target, glowRect, 14.0f, glowCol);
     }
 
     drawRoundedRect(target, drawRect, 12.0f, fill, border, 1.3f);
 
     const float padX = 16.0f;
     const float iconSize = 18.0f;
+    const float rightReserve = style.warningBadge ? 26.0f : 0.0f;
     float textY = drawRect.position.y + (drawRect.size.y - static_cast<float>(style.fontSize) * 1.25f) * 0.5f;
 
     if (style.icon != IconType::None) {
@@ -360,14 +377,20 @@ bool drawButton(sf::RenderTarget& target,
                              drawRect.position.y + drawRect.size.y * 0.5f};
         drawIcon(target, style.icon, iconPos, iconSize, labelColor);
         float textX = drawRect.position.x + padX + iconSize + 12.0f;
-        std::string fitted = text.ellipsize(label, style.fontSize, drawRect.size.x - (padX * 2 + iconSize + 14.0f), true);
+        std::string fitted = text.ellipsize(label, style.fontSize, drawRect.size.x - (padX * 2 + iconSize + 14.0f + rightReserve), true);
         text.draw(target, fitted, {textX, textY}, style.fontSize, labelColor, true, TextAlign::Left);
     } else {
         TextAlign align = style.centeredText ? TextAlign::Center : TextAlign::Left;
-        float textX = style.centeredText ? (drawRect.position.x + drawRect.size.x * 0.5f)
+        float textX = style.centeredText ? (drawRect.position.x + (drawRect.size.x - rightReserve) * 0.5f)
                                          : (drawRect.position.x + padX);
-        std::string fitted = text.ellipsize(label, style.fontSize, drawRect.size.x - padX * 2.0f, true);
+        std::string fitted = text.ellipsize(label, style.fontSize, drawRect.size.x - padX * 2.0f - rightReserve, true);
         text.draw(target, fitted, {textX, textY}, style.fontSize, labelColor, true, align);
+    }
+
+    if (style.warningBadge) {
+        drawIcon(target, IconType::WarningTriangle,
+                 {drawRect.position.x + drawRect.size.x - 18.0f, drawRect.position.y + drawRect.size.y * 0.5f},
+                 17.0f, theme::Rose);
     }
 
     return clicked;

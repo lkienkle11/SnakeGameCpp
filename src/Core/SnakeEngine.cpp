@@ -35,6 +35,44 @@ void SnakeEngine::init(const MatchConfig& config) {
     hasFood_ = spawnFood();
 }
 
+SnakeSnapshotData SnakeEngine::exportSnapshot() const {
+    SnakeSnapshotData d;
+    d.config = config_;
+    d.snake.assign(snake_.begin(), snake_.end());
+    d.currentDir = currentDir_;
+    d.food = food_;
+    d.hasFood = hasFood_;
+    d.score = score_;
+    d.stepAccumulator = stepAccumulator_;
+    d.remainingSeconds = remainingSeconds_;
+    d.totalDurationSeconds = totalDurationSeconds_;
+    d.outcome = outcome_;
+    return d;
+}
+
+bool SnakeEngine::restoreFromSnapshot(const SnakeSnapshotData& data) {
+    if (data.snake.empty()) return false;
+    config_ = data.config;
+    uint32_t seed = config_.seed != 0 ? config_.seed : 133742u;
+    config_.seed = seed;
+    rng_.seed(seed ^ 0x9E3779B9u ^ static_cast<uint32_t>(data.score));
+
+    map_ = MapGenerator::generate(config_.mapSize, config_.mapLevel, config_.seed);
+    snake_.assign(data.snake.begin(), data.snake.end());
+    prevSnake_ = snake_;
+    inputQueue_.clear();
+    currentDir_ = data.currentDir;
+    food_ = data.food;
+    hasFood_ = data.hasFood;
+    score_ = data.score;
+    stepInterval_ = getStepIntervalSeconds(config_.snakeLevel);
+    stepAccumulator_ = std::max(0.0f, std::min(stepInterval_ * 0.99f, data.stepAccumulator));
+    remainingSeconds_ = data.remainingSeconds;
+    totalDurationSeconds_ = data.totalDurationSeconds;
+    outcome_ = data.outcome;
+    return true;
+}
+
 void SnakeEngine::queueDirection(Direction dir) {
     if (outcome_ != GameOutcome::Playing) return;
     Direction lastPlanned = inputQueue_.empty() ? currentDir_ : inputQueue_.back();

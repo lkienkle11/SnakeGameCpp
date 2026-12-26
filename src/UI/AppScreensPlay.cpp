@@ -4,6 +4,7 @@
 #include <SFML/Graphics/CircleShape.hpp>
 #include <SFML/Graphics/RectangleShape.hpp>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 
@@ -35,7 +36,7 @@ GameplayLayout computeGameplayLayout(bool is2P, bool timed, float winW, float wi
         lay.headerH = timed ? 70.0f : 44.0f;
     }
     float boardTop = lay.headerTop + lay.headerH + 14.0f;
-    float bottomReserve = is2P ? 50.0f : 18.0f;
+    float bottomReserve = 54.0f; // Space for bottom-right Pause button (+ bottom-left Ping in 2P)
     float boardH = std::max(140.0f, winH - boardTop - bottomReserve);
     lay.boardArea = {{24.0f, boardTop}, {std::max(200.0f, winW - 48.0f), boardH}};
     return lay;
@@ -48,8 +49,102 @@ void App::startSinglePlayerMatch() {
     floatTexts_.clear();
     shakeTimer_ = 0.0f;
     result1PRecorded_ = false;
+    paused1P_ = false;
+    delay1PRemaining_ = static_cast<float>(std::max(0, pending1PConfig_.startDelaySec));
+    delayGoFlash1P_ = 0.0f;
+    match1PStartedIso_ = Leaderboard::currentIsoTimestamp();
+    session1PSaveAccum_ = 0.0f;
     engine1P_.init(pending1PConfig_);
+    if (settings_.restoreSinglePlayer) {
+        save1PSessionNow();
+    }
     switchScreen(Screen::Gameplay1P);
+}
+
+void App::restoreSinglePlayerSession(const SingleSessionRecord& rec) {
+    particles_.clear();
+    floatTexts_.clear();
+    shakeTimer_ = 0.0f;
+    result1PRecorded_ = false;
+    pending1PConfig_ = rec.engineData.config;
+    match1PStartedIso_ = rec.startedAtIso.empty() ? Leaderboard::currentIsoTimestamp() : rec.startedAtIso;
+    session1PSaveAccum_ = 0.0f;
+    if (!engine1P_.restoreFromSnapshot(rec.engineData)) {
+        startSinglePlayerMatch();
+        return;
+    }
+    paused1P_ = rec.paused;
+    delay1PRemaining_ = (!paused1P_ && pending1PConfig_.startDelaySec > 0)
+                            ? static_cast<float>(pending1PConfig_.startDelaySec)
+                            : 0.0f;
+    delayGoFlash1P_ = 0.0f;
+    switchScreen(Screen::Gameplay1P);
+}
+
+void App::save1PSessionNow() {
+    if (engine1P_.isFinished()) return;
+    SingleSessionRecord rec;
+    rec.savedAtIso = Leaderboard::currentIsoTimestamp();
+    rec.startedAtIso = match1PStartedIso_;
+    rec.paused = paused1P_;
+    rec.delayRemaining = delay1PRemaining_;
+    rec.engineData = engine1P_.exportSnapshot();
+    SessionStore::save1P(opts_.dataDir + "/session_1p.json", rec);
+}
+
+void App::save2PReconnectNow() {
+    auto snap = p2p_.snapshot();
+    if (engine2P_.isFinished() || snap.lobbyConfig.reconnectWaitSec <= 0) return;
+    MultiReconnectRecord rec;
+    rec.role = static_cast<int>(snap.role);
+    rec.roomCode = snap.roomCode;
+    rec.roomUid = snap.roomUid;
+    rec.myName = snap.myName;
+    rec.opponentName = snap.opponentName;
+    rec.peerIp = snap.peerIpStr;
+    rec.discoveryPort = opts_.discoveryPort;
+    rec.peerGamePort = snap.peerGamePort;
+    rec.savedAtEpochMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                             std::chrono::system_clock::now().time_since_epoch())
+                             .count();
+    rec.reconnectWaitSec = snap.lobbyConfig.reconnectWaitSec;
+    rec.config = snap.lobbyConfig;
+    rec.myEngine = engine2P_.exportSnapshot();
+    rec.oppEngine = remoteView2P_.exportSnapshot();
+    SessionStore::save2P(opts_.dataDir + "/session_2p_reconnect.json", rec);
+}
+
+void App::trigger1PPauseToggle() {
+    if (engine1P_.isFinished()) return;
+    if (paused1P_) {
+        paused1P_ = false;
+        if (engine1P_.config().startDelaySec > 0) {
+            delay1PRemaining_ = static_cast<float>(engine1P_.config().startDelaySec);
+            delayGoFlash1P_ = 0.0f;
+        }
+    } else {
+        paused1P_ = true;
+    }
+    if (settings_.restoreSinglePlayer) {
+        save1PSessionNow();
+    }
+}
+
+void App::trigger2PPauseAction() {
+    auto snap = p2p_.snapshot();
+    if (snap.status != P2PStatus::InMatch || engine2P_.isFinished() || spectating2P_ || delay2PRemaining_ > 0.0f) {
+        return;
+    }
+    if (snap.lobbyConfig.pauseConfirmWaitSec <= 0) {
+        toastText_ = tr("game.pause_not_enabled");
+        toastTimer_ = 2.0f;
+        return;
+    }
+    if (snap.pausePhase == P2PPausePhase::Paused) {
+        p2p_.confirmResume();
+    } else {
+        p2p_.requestOrConfirmPause();
+    }
 }
 
 void App::startMultiplayerMatch(const MatchConfig& cfg) {
@@ -60,6 +155,9 @@ void App::startMultiplayerMatch(const MatchConfig& cfg) {
     match2PHistorySaved_ = false;
     p2pWinnerBanner_.clear();
     p2pLoserSummary_.clear();
+    delay2PRemaining_ = static_cast<float>(std::max(0, cfg.startDelaySec));
+    delayGoFlash2P_ = 0.0f;
+    session2PSaveAccum_ = 0.0f;
     engine2P_.init(cfg);
     remoteView2P_.init(cfg);
     switchScreen(Screen::Gameplay2P);
@@ -231,6 +329,33 @@ void App::drawBoard(sf::RenderTarget& target,
     }
 }
 
+void App::drawCountdownOverlay(sf::RenderTarget& target,
+                               sf::FloatRect boardArea,
+                               float delayRemaining,
+                               float goFlashTimer) {
+    if (delayRemaining <= 0.0f && goFlashTimer <= 0.0f) return;
+
+    sf::Vector2f center{
+        boardArea.position.x + boardArea.size.x * 0.5f,
+        boardArea.position.y + boardArea.size.y * 0.5f,
+    };
+
+    if (delayRemaining > 0.0f) {
+        int sec = static_cast<int>(std::ceil(delayRemaining));
+        sf::FloatRect pill{{center.x - 66.0f, center.y - 54.0f}, {132.0f, 108.0f}};
+        drawRoundedRect(target, pill, 22.0f, sf::Color(11, 17, 32, 225), theme::EmeraldBright, 2.2f);
+        text_.draw(target, std::to_string(sec), {center.x, center.y - 34.0f},
+                   52, theme::EmeraldBright, true, TextAlign::Center);
+    } else if (goFlashTimer > 0.0f) {
+        uint8_t a = static_cast<uint8_t>(std::clamp(goFlashTimer / 0.55f, 0.0f, 1.0f) * 255.0f);
+        sf::FloatRect pill{{center.x - 108.0f, center.y - 38.0f}, {216.0f, 76.0f}};
+        drawRoundedRect(target, pill, 18.0f, sf::Color(11, 17, 32, static_cast<uint8_t>(a * 0.85f)),
+                        sf::Color(52, 211, 153, a), 2.0f);
+        text_.draw(target, tr("game.countdown_go"), {center.x, center.y - 20.0f},
+                   32, sf::Color(52, 211, 153, a), true, TextAlign::Center);
+    }
+}
+
 void App::drawGameplayHud(sf::RenderTarget& target,
                           float headerTop,
                           float headerH,
@@ -272,7 +397,6 @@ void App::drawGameplayHud(sf::RenderTarget& target,
         text_.draw(target, trFmt("hud.time", {formatTimeMmSs(remSec)}), {scoreX, ty}, 15, toSf(settings_.timerColor), true, scoreAlign);
     }
 
-    // Opposite side of the header bar: clean player/mode label (no clutter, balanced layout)
     if (!statusBadge.empty()) {
         float badgeX = leftHud ? (barRect.position.x + barRect.size.x - padX) : (barRect.position.x + padX);
         TextAlign badgeAlign = leftHud ? TextAlign::Right : TextAlign::Left;
@@ -283,10 +407,10 @@ void App::drawGameplayHud(sf::RenderTarget& target,
     }
 
     if (showPing) {
-        sf::FloatRect pingRect{{marginX, windowH_ - 42.0f}, {96.0f, 30.0f}};
+        sf::FloatRect pingRect{{marginX, windowH_ - 44.0f}, {96.0f, 32.0f}};
         drawRoundedRect(target, pingRect, 8.0f, sf::Color(15, 23, 42, 230), theme::BorderSubtle, 1.0f);
         text_.draw(target, std::to_string(pingMs) + " ms",
-                   {pingRect.position.x + 48.0f, pingRect.position.y + 5.0f},
+                   {pingRect.position.x + 48.0f, pingRect.position.y + 6.0f},
                    14, sf::Color(34, 197, 94), true, TextAlign::Center);
     }
 }
@@ -296,20 +420,41 @@ void App::renderGameplay1P(sf::RenderTarget& target, float dt) {
     GameplayLayout lay = computeGameplayLayout(false, timed, windowW_, windowH_);
     sf::FloatRect boardArea = lay.boardArea;
 
-    StepEvents ev = engine1P_.update(dt);
-    if (ev.moved) sound_.playMove();
-    if (ev.ateFood) {
-        sound_.playEat();
-        int pts = computeFoodPoints(engine1P_.config().snakeLevel, engine1P_.config().mapLevel);
-        std::string pop = "+" + std::to_string(pts);
-        if (ev.bonusTimeAdded > 0.0f) {
-            pop += " +" + std::to_string(static_cast<int>(std::round(ev.bonusTimeAdded))) + "s";
+    if (!paused1P_ && !engine1P_.isFinished()) {
+        if (delay1PRemaining_ > 0.0f) {
+            delay1PRemaining_ -= dt;
+            if (delay1PRemaining_ <= 0.0f) {
+                delay1PRemaining_ = 0.0f;
+                delayGoFlash1P_ = 0.55f;
+            }
+        } else {
+            if (delayGoFlash1P_ > 0.0f) {
+                delayGoFlash1P_ = std::max(0.0f, delayGoFlash1P_ - dt);
+            }
+            StepEvents ev = engine1P_.update(dt);
+            if (ev.moved) sound_.playMove();
+            if (ev.ateFood) {
+                sound_.playEat();
+                int pts = computeFoodPoints(engine1P_.config().snakeLevel, engine1P_.config().mapLevel);
+                std::string pop = "+" + std::to_string(pts);
+                if (ev.bonusTimeAdded > 0.0f) {
+                    pop += " +" + std::to_string(static_cast<int>(std::round(ev.bonusTimeAdded))) + "s";
+                }
+                spawnEatParticles(boardArea, engine1P_, ev.eatenPos, pop);
+                if (settings_.restoreSinglePlayer) save1PSessionNow();
+            }
+            if (ev.crashed) {
+                sound_.playCrash();
+                shakeTimer_ = 0.28f;
+            }
+            if (settings_.restoreSinglePlayer && !engine1P_.isFinished()) {
+                session1PSaveAccum_ += dt;
+                if (session1PSaveAccum_ >= 0.5f) {
+                    session1PSaveAccum_ = 0.0f;
+                    save1PSessionNow();
+                }
+            }
         }
-        spawnEatParticles(boardArea, engine1P_, ev.eatenPos, pop);
-    }
-    if (ev.crashed) {
-        sound_.playCrash();
-        shakeTimer_ = 0.28f;
     }
 
     drawBoard(target, engine1P_, boardArea, false, dt);
@@ -327,7 +472,51 @@ void App::renderGameplay1P(sf::RenderTarget& target, float dt) {
                     0,
                     settings_.ingameName);
 
+    if (!paused1P_ && (delay1PRemaining_ > 0.0f || delayGoFlash1P_ > 0.0f)) {
+        drawCountdownOverlay(target, boardArea, delay1PRemaining_, delayGoFlash1P_);
+    }
+
+    // Bottom-right Pause icon button (usable during gameplay AND during 1P countdown)
+    if (!engine1P_.isFinished()) {
+        const float pauseW = 148.0f;
+        sf::FloatRect pauseRect{{windowW_ - 24.0f - pauseW, windowH_ - 46.0f}, {pauseW, 36.0f}};
+        if (drawButton(target, text_, pauseRect, tr("game.pause_btn"),
+                       {ButtonStyle::Variant::Secondary, IconType::Pause, false, 14, false, paused1P_},
+                       nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt, !paused1P_)) {
+            sound_.playClick();
+            trigger1PPauseToggle();
+        }
+    }
+
+    if (paused1P_ && !engine1P_.isFinished()) {
+        sf::RectangleShape dim({windowW_, windowH_});
+        dim.setFillColor(sf::Color(5, 10, 20, 175));
+        target.draw(dim);
+
+        float boxW = std::min(520.0f, windowW_ - 40.0f);
+        sf::FloatRect box{{(windowW_ - boxW) * 0.5f, (windowH_ - 240.0f) * 0.5f}, {boxW, 240.0f}};
+        drawRoundedRect(target, box, 18.0f, theme::BgSurface, theme::Emerald, 1.8f);
+
+        float bx = box.position.x + 28.0f;
+        float bw = box.size.x - 56.0f;
+        drawIcon(target, IconType::Pause, {bx + 14.0f, box.position.y + 38.0f}, 22.0f, theme::EmeraldBright);
+        text_.draw(target, tr("game.pause_1p_title"), {bx + 36.0f, box.position.y + 24.0f},
+                   21, theme::TextPrimary, true);
+        std::string body = trFmt("game.pause_1p_body", {settings_.keyPause.label});
+        text_.draw(target, text_.ellipsize(body, 14, bw, false),
+                   {bx, box.position.y + 80.0f}, 14, theme::TextSecondary, false);
+
+        float btnW = std::min(220.0f, bw);
+        if (drawButton(target, text_, {{box.position.x + (boxW - btnW) * 0.5f, box.position.y + box.size.y - 68.0f}, {btnW, 46.0f}},
+                       tr("common.continue"), {ButtonStyle::Variant::Primary, IconType::Play, true, 16},
+                       nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
+            sound_.playClick();
+            trigger1PPauseToggle();
+        }
+    }
+
     if (engine1P_.isFinished()) {
+        SessionStore::clear1P(opts_.dataDir + "/session_1p.json");
         if (!result1PRecorded_) {
             result1PRecorded_ = true;
             last1PRank_ = Leaderboard::recordAndRank1P(
@@ -412,28 +601,54 @@ void App::renderGameplay2P(sf::RenderTarget& target, float dt) {
     GameplayLayout lay = computeGameplayLayout(true, timed, windowW_, windowH_);
     sf::FloatRect boardArea = lay.boardArea;
 
-    if (!engine2P_.isFinished()) {
-        StepEvents ev = engine2P_.update(dt);
-        if (ev.moved) sound_.playMove();
-        if (ev.ateFood) {
-            sound_.playEat();
-            int pts = computeFoodPoints(engine2P_.config().snakeLevel, engine2P_.config().mapLevel);
-            spawnEatParticles(boardArea, engine2P_, ev.eatenPos, "+" + std::to_string(pts));
+    const bool isInMatch = (snap.status == P2PStatus::InMatch);
+    const bool isPaused2P = isInMatch && (snap.pausePhase == P2PPausePhase::Paused);
+    const bool isWaitingReconnect = (snap.status == P2PStatus::WaitingReconnect);
+    const bool isAborted = (snap.status == P2PStatus::MatchAborted);
+
+    if (isInMatch && !isPaused2P && !engine2P_.isFinished()) {
+        if (delay2PRemaining_ > 0.0f) {
+            delay2PRemaining_ -= dt;
+            if (delay2PRemaining_ <= 0.0f) {
+                delay2PRemaining_ = 0.0f;
+                delayGoFlash2P_ = 0.55f;
+            }
+        } else {
+            if (delayGoFlash2P_ > 0.0f) {
+                delayGoFlash2P_ = std::max(0.0f, delayGoFlash2P_ - dt);
+            }
+            StepEvents ev = engine2P_.update(dt);
+            if (ev.moved) sound_.playMove();
+            if (ev.ateFood) {
+                sound_.playEat();
+                int pts = computeFoodPoints(engine2P_.config().snakeLevel, engine2P_.config().mapLevel);
+                spawnEatParticles(boardArea, engine2P_, ev.eatenPos, "+" + std::to_string(pts));
+            }
+            if (ev.crashed) {
+                sound_.playCrash();
+                shakeTimer_ = 0.28f;
+            }
         }
-        if (ev.crashed) {
-            sound_.playCrash();
-            shakeTimer_ = 0.28f;
+        if (snap.lobbyConfig.reconnectWaitSec > 0) {
+            session2PSaveAccum_ += dt;
+            if (session2PSaveAccum_ >= 0.5f) {
+                session2PSaveAccum_ = 0.0f;
+                save2PReconnectNow();
+            }
         }
     }
 
-    std::vector<Vec2i> bodyVec(engine2P_.snake().begin(), engine2P_.snake().end());
-    p2p_.publishLocalGameState(bodyVec,
-                               engine2P_.food(),
-                               engine2P_.hasFood(),
-                               engine2P_.score(),
-                               engine2P_.remainingSeconds(),
-                               engine2P_.outcome(),
-                               engine2P_.currentDirection());
+    if (isInMatch) {
+        std::vector<Vec2i> bodyVec(engine2P_.snake().begin(), engine2P_.snake().end());
+        p2p_.publishLocalGameState(bodyVec,
+                                   engine2P_.food(),
+                                   engine2P_.hasFood(),
+                                   engine2P_.score(),
+                                   engine2P_.remainingSeconds(),
+                                   engine2P_.outcome(),
+                                   engine2P_.currentDirection(),
+                                   0.0f);
+    }
 
     if (snap.remoteState.valid) {
         remoteView2P_.applyRemoteSnapshot(snap.remoteState.body,
@@ -472,6 +687,127 @@ void App::renderGameplay2P(sf::RenderTarget& target, float dt) {
                     displayPing,
                     badge);
 
+    if (isInMatch && !isPaused2P && (delay2PRemaining_ > 0.0f || delayGoFlash2P_ > 0.0f)) {
+        drawCountdownOverlay(target, boardArea, delay2PRemaining_, delayGoFlash2P_);
+    }
+
+    // Bottom-right Pause button (+ pending pause request indicator)
+    if (isInMatch && !myDone && !spectating2P_) {
+        const float pauseW = 148.0f;
+        sf::FloatRect pauseRect{{windowW_ - 24.0f - pauseW, windowH_ - 46.0f}, {pauseW, 36.0f}};
+        bool litUp = (snap.pausePhase == P2PPausePhase::WaitingConfirm &&
+                      (snap.pauseRequestedByMe || snap.pauseRequestedByOpp));
+        if (snap.pausePhase == P2PPausePhase::WaitingConfirm) {
+            int remSec = static_cast<int>(std::ceil(std::max(0.0f, snap.pauseConfirmRemainingSec)));
+            std::string note = snap.pauseRequestedByOpp
+                                   ? trFmt("game.pause_opp_req", {snap.opponentName, std::to_string(remSec)})
+                                   : trFmt("game.pause_wait_opp", {snap.opponentName, std::to_string(remSec)});
+            text_.draw(target, note, {pauseRect.position.x - 14.0f, pauseRect.position.y + 8.0f},
+                       13, theme::Gold, true, TextAlign::Right);
+        }
+        bool canClickPause = !isPaused2P && delay2PRemaining_ <= 0.0f;
+        if (drawButton(target, text_, pauseRect, tr("game.pause_btn"),
+                       {ButtonStyle::Variant::Secondary, IconType::Pause, false, 14, false, litUp},
+                       nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt, canClickPause)) {
+            sound_.playClick();
+            trigger2PPauseAction();
+        }
+    }
+
+    // 1. Abrupt Disconnect / Reconnect Timeout Abort Modal
+    if (isAborted) {
+        SessionStore::clear2P(opts_.dataDir + "/session_2p_reconnect.json");
+        sf::RectangleShape dim({windowW_, windowH_});
+        dim.setFillColor(sf::Color(5, 10, 20, 195));
+        target.draw(dim);
+
+        float boxW = std::min(560.0f, windowW_ - 40.0f);
+        sf::FloatRect box{{(windowW_ - boxW) * 0.5f, (windowH_ - 220.0f) * 0.5f}, {boxW, 220.0f}};
+        drawRoundedRect(target, box, 18.0f, theme::BgSurface, theme::Rose, 1.8f);
+
+        std::string msg = (snap.disconnectReason == P2PDisconnectReason::ReconnectTimeout)
+                              ? trFmt("p2p.reconnect_timeout", {snap.opponentName})
+                              : trFmt("p2p.abrupt_no_wait", {snap.opponentName});
+        text_.draw(target, text_.ellipsize(msg, 15, boxW - 48.0f, true),
+                   {box.position.x + boxW * 0.5f, box.position.y + 66.0f}, 15, theme::RoseSoft, true, TextAlign::Center);
+
+        float btnW = 180.0f;
+        if (drawButton(target, text_, {{box.position.x + (boxW - btnW) * 0.5f, box.position.y + box.size.y - 68.0f}, {btnW, 46.0f}},
+                       tr("common.ok"), {ButtonStyle::Variant::Primary, IconType::Check, true, 15},
+                       nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
+            sound_.playClick();
+            if (snap.role == P2PRole::Host) {
+                p2p_.requestReturnToLobby();
+                lobbyDraftConfig_ = snap.lobbyConfig;
+                lobbyInfoScrollY_ = 0.0f;
+                switchScreen(Screen::MultiLobby);
+            } else {
+                p2p_.leaveRoom();
+                switchScreen(Screen::MainMenu);
+            }
+        }
+        return;
+    }
+
+    // 2. Waiting for Opponent Reconnect Modal
+    if (isWaitingReconnect) {
+        sf::RectangleShape dim({windowW_, windowH_});
+        dim.setFillColor(sf::Color(5, 10, 20, 185));
+        target.draw(dim);
+
+        float boxW = std::min(580.0f, windowW_ - 40.0f);
+        sf::FloatRect box{{(windowW_ - boxW) * 0.5f, (windowH_ - 190.0f) * 0.5f}, {boxW, 190.0f}};
+        drawRoundedRect(target, box, 18.0f, theme::BgSurface, theme::Gold, 1.8f);
+
+        int sec = static_cast<int>(std::ceil(std::max(0.0f, snap.reconnectRemainingSec)));
+        std::string msg = trFmt("p2p.waiting_reconnect", {snap.opponentName, std::to_string(sec)});
+        text_.draw(target, text_.ellipsize(msg, 16, boxW - 48.0f, true),
+                   {box.position.x + boxW * 0.5f, box.position.y + 78.0f}, 16, theme::Gold, true, TextAlign::Center);
+        return;
+    }
+
+    // 3. 2P Mutual Pause Modal
+    if (isPaused2P) {
+        sf::RectangleShape dim({windowW_, windowH_});
+        dim.setFillColor(sf::Color(5, 10, 20, 180));
+        target.draw(dim);
+
+        float boxW = std::min(560.0f, windowW_ - 40.0f);
+        sf::FloatRect box{{(windowW_ - boxW) * 0.5f, (windowH_ - 280.0f) * 0.5f}, {boxW, 280.0f}};
+        drawRoundedRect(target, box, 18.0f, theme::BgSurface, theme::Emerald, 1.8f);
+
+        float bx = box.position.x + 28.0f;
+        float bw = box.size.x - 56.0f;
+        drawIcon(target, IconType::Pause, {bx + 14.0f, box.position.y + 36.0f}, 22.0f, theme::EmeraldBright);
+        text_.draw(target, tr("game.pause_1p_title"), {bx + 36.0f, box.position.y + 22.0f}, 21, theme::TextPrimary, true);
+        std::string body = trFmt("game.pause_2p_body", {settings_.keyPause.label});
+        text_.draw(target, text_.ellipsize(body, 14, bw, false),
+                   {bx, box.position.y + 68.0f}, 14, theme::TextSecondary, false);
+
+        std::string myStat = snap.myResumeReady ? tr("game.resume_ready_you") : tr("game.resume_wait_you");
+        std::string oppStat = snap.oppResumeReady
+                                  ? trFmt("game.resume_ready_opp", {snap.opponentName})
+                                  : trFmt("game.resume_wait_opp", {snap.opponentName});
+        sf::FloatRect s1{{bx, box.position.y + 108.0f}, {bw, 34.0f}};
+        drawRoundedRect(target, s1, 8.0f, theme::BgInput, snap.myResumeReady ? theme::Emerald : theme::BorderSubtle, 1.0f);
+        text_.draw(target, myStat, {bx + 14.0f, s1.position.y + 7.0f}, 14,
+                   snap.myResumeReady ? theme::EmeraldBright : theme::TextSecondary, snap.myResumeReady);
+
+        sf::FloatRect s2{{bx, box.position.y + 150.0f}, {bw, 34.0f}};
+        drawRoundedRect(target, s2, 8.0f, theme::BgInput, snap.oppResumeReady ? theme::Sky : theme::BorderSubtle, 1.0f);
+        text_.draw(target, oppStat, {bx + 14.0f, s2.position.y + 7.0f}, 14,
+                   snap.oppResumeReady ? theme::Sky : theme::TextSecondary, snap.oppResumeReady);
+
+        float btnW = std::min(220.0f, bw);
+        if (drawButton(target, text_, {{box.position.x + (boxW - btnW) * 0.5f, box.position.y + box.size.y - 66.0f}, {btnW, 46.0f}},
+                       tr("common.continue"), {ButtonStyle::Variant::Primary, IconType::Play, true, 16},
+                       nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt, !snap.myResumeReady)) {
+            sound_.playClick();
+            p2p_.confirmResume();
+        }
+        return;
+    }
+
     bool someoneWon = (engine2P_.outcome() == GameOutcome::Won) ||
                       (snap.remoteState.valid && snap.remoteState.outcome == GameOutcome::Won);
     bool bothFinished = myDone && (oppDone || !snap.opponentConnected);
@@ -499,6 +835,7 @@ void App::renderGameplay2P(sf::RenderTarget& target, float dt) {
     }
 
     if (someoneWon || bothFinished) {
+        SessionStore::clear2P(opts_.dataDir + "/session_2p_reconnect.json");
         if (!match2PHistorySaved_) {
             match2PHistorySaved_ = true;
             std::string winName;
@@ -572,6 +909,7 @@ void App::renderGameplay2P(sf::RenderTarget& target, float dt) {
                        nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
             p2p_.requestReturnToLobby();
             lobbyDraftConfig_ = snap.lobbyConfig;
+            lobbyInfoScrollY_ = 0.0f;
             switchScreen(Screen::MultiLobby);
         }
     }

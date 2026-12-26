@@ -39,12 +39,20 @@ struct GameSettings {
     ScorePosition scorePosition = ScorePosition::TopRight;
     FoodShape foodShape = FoodShape::Circle;
 
-    // Controls (default arrow keys)
-    // SFML 3 sf::Keyboard::Key indices: Left=71, Right=72, Up=73, Down=74 (verified in Key enum)
+    // Controls (default arrow keys + P for Pause)
+    // SFML 3 sf::Keyboard::Key indices: Left=71, Right=72, Up=73, Down=74, P=15
     KeyBinding keyLeft{71, "Mũi tên trái"};
     KeyBinding keyRight{72, "Mũi tên phải"};
     KeyBinding keyUp{73, "Mũi tên lên"};
     KeyBinding keyDown{74, "Mũi tên xuống"};
+    KeyBinding keyPause{15, "P"};
+
+    // System (v2.0.0)
+    bool restoreSinglePlayer = true;
+
+    std::array<bool, 5> duplicateControlFlags() const;
+    bool hasDuplicateControls() const;
+    bool wouldKeyConflict(int targetIdx, int keyCode) const;
 
     static const std::vector<PresetColor>& getColorPresets();
     static GameSettings defaults();

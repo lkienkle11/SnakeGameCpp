@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.26)
-project(SnakeGameCpp VERSION 1.3.0 LANGUAGES CXX)
+project(SnakeGameCpp VERSION 2.0.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -42,6 +42,7 @@ add_library(snake_core STATIC
     src/Core/Types.cpp
     src/Core/Utf8Utils.cpp
     src/Core/Settings.cpp
+    src/Core/SessionStore.cpp
     src/Core/MapGenerator.cpp
     src/Core/SnakeEngine.cpp
     src/Core/Leaderboard.cpp

@@ -104,11 +104,50 @@ bool GameSettings::loadFromFile(const std::string& path) {
             loadKey("right", keyRight);
             loadKey("up", keyUp);
             loadKey("down", keyDown);
+            loadKey("pause", keyPause);
+        }
+        if (j.contains("system") && j["system"].is_object()) {
+            const auto& sys = j["system"];
+            if (sys.contains("restoreSinglePlayer") && sys["restoreSinglePlayer"].is_boolean()) {
+                restoreSinglePlayer = sys["restoreSinglePlayer"].get<bool>();
+            }
         }
         return true;
     } catch (...) {
         return false;
     }
+}
+
+std::array<bool, 5> GameSettings::duplicateControlFlags() const {
+    const int codes[5] = {keyLeft.keyCode, keyRight.keyCode, keyUp.keyCode, keyDown.keyCode, keyPause.keyCode};
+    std::array<bool, 5> dup{false, false, false, false, false};
+    for (int i = 0; i < 5; ++i) {
+        if (codes[i] < 0) continue;
+        for (int j = i + 1; j < 5; ++j) {
+            if (codes[i] == codes[j]) {
+                dup[i] = true;
+                dup[j] = true;
+            }
+        }
+    }
+    return dup;
+}
+
+bool GameSettings::hasDuplicateControls() const {
+    auto flags = duplicateControlFlags();
+    for (bool b : flags) {
+        if (b) return true;
+    }
+    return false;
+}
+
+bool GameSettings::wouldKeyConflict(int targetIdx, int keyCode) const {
+    if (keyCode < 0) return false;
+    const int codes[5] = {keyLeft.keyCode, keyRight.keyCode, keyUp.keyCode, keyDown.keyCode, keyPause.keyCode};
+    for (int i = 0; i < 5; ++i) {
+        if (i != targetIdx && codes[i] == keyCode) return true;
+    }
+    return false;
 }
 
 bool GameSettings::saveToFile(const std::string& path) const {
@@ -141,6 +180,10 @@ bool GameSettings::saveToFile(const std::string& path) const {
         {"right", {{"keyCode", keyRight.keyCode}, {"label", keyRight.label}}},
         {"up", {{"keyCode", keyUp.keyCode}, {"label", keyUp.label}}},
         {"down", {{"keyCode", keyDown.keyCode}, {"label", keyDown.label}}},
+        {"pause", {{"keyCode", keyPause.keyCode}, {"label", keyPause.label}}},
+    };
+    j["system"] = {
+        {"restoreSinglePlayer", restoreSinglePlayer},
     };
 
     std::ofstream out(path);

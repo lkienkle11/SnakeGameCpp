@@ -274,6 +274,51 @@ void drawIcon(sf::RenderTarget& target,
             target.draw(d2);
             break;
         }
+        case IconType::Pause: {
+            float barW = std::max(2.6f, r * 0.42f);
+            float barH = r * 1.45f;
+            for (float ox : {-r * 0.42f, r * 0.42f}) {
+                sf::RectangleShape bar({barW, barH});
+                bar.setOrigin({barW * 0.5f, barH * 0.5f});
+                bar.setPosition({c.x + ox, c.y});
+                bar.setFillColor(col);
+                target.draw(bar);
+            }
+            break;
+        }
+        case IconType::WarningTriangle: {
+            sf::ConvexShape tri(3);
+            tri.setPoint(0, {c.x, c.y - r * 0.95f});
+            tri.setPoint(1, {c.x + r * 0.95f, c.y + r * 0.82f});
+            tri.setPoint(2, {c.x - r * 0.95f, c.y + r * 0.82f});
+            tri.setFillColor(col);
+            target.draw(tri);
+            sf::Color bangCol(15, 23, 42, col.a);
+            float stemW = std::max(2.0f, r * 0.22f);
+            sf::RectangleShape stem({stemW, r * 0.65f});
+            stem.setOrigin({stemW * 0.5f, r * 0.42f});
+            stem.setPosition({c.x, c.y + r * 0.02f});
+            stem.setFillColor(bangCol);
+            target.draw(stem);
+            sf::CircleShape dot(stemW * 0.62f);
+            dot.setOrigin({stemW * 0.62f, stemW * 0.62f});
+            dot.setPosition({c.x, c.y + r * 0.50f});
+            dot.setFillColor(bangCol);
+            target.draw(dot);
+            break;
+        }
+        case IconType::System: {
+            sf::RectangleShape mon({r * 1.65f, r * 1.18f});
+            mon.setOrigin({r * 0.825f, r * 0.72f});
+            mon.setPosition(c);
+            mon.setFillColor(sf::Color::Transparent);
+            mon.setOutlineColor(col);
+            mon.setOutlineThickness(stroke);
+            target.draw(mon);
+            drawLine(target, {c.x, c.y + r * 0.46f}, {c.x, c.y + r * 0.84f}, stroke, col);
+            drawLine(target, {c.x - r * 0.5f, c.y + r * 0.84f}, {c.x + r * 0.5f, c.y + r * 0.84f}, stroke, col);
+            break;
+        }
         default:
             break;
     }

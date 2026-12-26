@@ -3,6 +3,7 @@
 #include "Audio/SoundManager.hpp"
 #include "Bridge/TestBridge.hpp"
 #include "Core/Leaderboard.hpp"
+#include "Core/SessionStore.hpp"
 #include "Core/Settings.hpp"
 #include "Core/SnakeEngine.hpp"
 #include "Core/VersionInfo.hpp"
@@ -31,6 +32,7 @@ enum class Screen {
     SingleSnakeLevel,
     SingleMapSize,
     SingleMapLevel,
+    SingleDelay,
     Gameplay1P,
     SingleResult,
     MultiMenu,
@@ -92,6 +94,9 @@ private:
     void renderAbout(sf::RenderTarget& target, float dt);
     void renderVersionHistoryModal(sf::RenderTarget& target, float dt);
     void renderUpdateModal(sf::RenderTarget& target, float dt);
+    void renderDupKeysModal(sf::RenderTarget& target, float dt);
+    void renderRestore1PModal(sf::RenderTarget& target, float dt);
+    void renderReconnectingStartupModal(sf::RenderTarget& target, float dt);
     void renderSettings(sf::RenderTarget& target, float dt);
     void renderEnterName(sf::RenderTarget& target, float dt);
     void renderModeSelect(sf::RenderTarget& target, float dt);
@@ -103,6 +108,11 @@ private:
     // Gameplay & results (AppScreensPlay.cpp)
     void startSinglePlayerMatch();
     void startMultiplayerMatch(const MatchConfig& cfg);
+    void restoreSinglePlayerSession(const SingleSessionRecord& rec);
+    void save1PSessionNow();
+    void save2PReconnectNow();
+    void trigger1PPauseToggle();
+    void trigger2PPauseAction();
     void renderGameplay1P(sf::RenderTarget& target, float dt);
     void renderSingleResult(sf::RenderTarget& target, float dt);
     void renderGameplay2P(sf::RenderTarget& target, float dt);
@@ -111,6 +121,10 @@ private:
                    sf::FloatRect area,
                    bool isSpectating,
                    float dt);
+    void drawCountdownOverlay(sf::RenderTarget& target,
+                              sf::FloatRect boardArea,
+                              float delayRemaining,
+                              float goFlashTimer);
     void drawGameplayHud(sf::RenderTarget& target,
                          float headerTop,
                          float headerH,
@@ -128,6 +142,7 @@ private:
 
     void saveSettingsNow();
     void applyAudioAndFps(sf::RenderWindow& window);
+    void checkPending1PRestoreOnStartup();
     std::string buildBridgeStateJson() const;
 
     AppOptions opts_;
@@ -152,12 +167,12 @@ private:
     bool shouldQuit_ = false;
 
     // Shared UI widget states
-    std::array<ButtonState, 24> btnStates_{};
+    std::array<ButtonState, 36> btnStates_{};
     int btnCounter_ = 0;
     ButtonState& nextBtn() { return btnStates_[(btnCounter_++) % btnStates_.size()]; }
 
     // Settings screen state
-    int settingsTab_ = 0; // 0: Profile&Audio, 1: Visuals, 2: Colors, 3: Controls
+    int settingsTab_ = 0; // 0: Profile&Audio, 1: Visuals, 2: Colors, 3: Controls, 4: System
     TextInputState nameInput_;
     std::string nameError_;
     bool sliderDrag_[4] = {false, false, false, false};
@@ -165,11 +180,14 @@ private:
     DropdownState scorePosDrop_;
     DropdownState foodShapeDrop_;
     DropdownState langDrop_;
+    DropdownState restore1PDrop_;
     DropdownState colorDrops_[5];
     TextInputState colorHexInputs_[5];
-    int activeKeybindTarget_ = -1; // -1 none, 0=left,1=right,2=up,3=down
+    int activeKeybindTarget_ = -1; // -1 none, 0=left,1=right,2=up,3=down,4=pause
     int capturedKeyCode_ = -1;
     std::string capturedKeyLabel_;
+    bool keybindConflictError_ = false;
+    bool showDupKeysDialog_ = false;
 
     // Enter name & 1P setup state
     TextInputState firstTimeNameInput_;
@@ -179,11 +197,19 @@ private:
     TextInputState customMinInput_;
     TextInputState customSecInput_;
     std::string customTimeError_;
+    DropdownState singleDelayDrop_;
 
-    // 1P gameplay & result
+    // 1P gameplay, pause, delay, restore & result
     SnakeEngine engine1P_;
     RankedResult1P last1PRank_;
     bool result1PRecorded_ = false;
+    bool paused1P_ = false;
+    float delay1PRemaining_ = 0.0f;
+    float delayGoFlash1P_ = 0.0f;
+    std::string match1PStartedIso_;
+    float session1PSaveAccum_ = 0.0f;
+    bool showRestore1PModal_ = false;
+    SingleSessionRecord pendingRestore1P_{};
 
     // 2P state
     TextInputState joinCodeInput_;
@@ -193,13 +219,31 @@ private:
     bool showExitConfirmModal_ = false;
     TextInputState lobbyMinInput_;
     TextInputState lobbySecInput_;
+    DropdownState lobbyPauseWaitDrop_;
+    TextInputState lobbyPauseCustomInput_;
+    bool lobbyPauseIsCustom_ = false;
+    DropdownState lobbyDelayDrop_;
+    DropdownState lobbyReconnectDrop_;
+    TextInputState lobbyReconnectCustomInput_;
+    bool lobbyReconnectIsCustom_ = false;
+    std::string lobbySettingsError_;
     MatchConfig lobbyDraftConfig_{};
+
+    float lobbyInfoScrollY_ = 0.0f;
+    float lobbyInfoMaxScrollY_ = 0.0f;
+    sf::RenderTexture lobbyInfoTarget_;
+
     SnakeEngine engine2P_;
     SnakeEngine remoteView2P_;
     bool spectating2P_ = false;
     bool match2PHistorySaved_ = false;
     std::string p2pWinnerBanner_;
     std::string p2pLoserSummary_;
+    float delay2PRemaining_ = 0.0f;
+    float delayGoFlash2P_ = 0.0f;
+    float session2PSaveAccum_ = 0.0f;
+    bool startup2PReconnecting_ = false;
+    MultiReconnectRecord pendingReconnect2P_{};
 
     // Visual juice
     std::vector<Particle> particles_;

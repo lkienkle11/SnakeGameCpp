@@ -18,9 +18,24 @@ struct StepEvents {
     float bonusTimeAdded = 0.0f;
 };
 
+struct SnakeSnapshotData {
+    MatchConfig config{};
+    std::vector<Vec2i> snake;
+    Direction currentDir = Direction::Right;
+    Vec2i food{};
+    bool hasFood = true;
+    int score = 0;
+    float stepAccumulator = 0.0f;
+    float remainingSeconds = 0.0f;
+    float totalDurationSeconds = 0.0f;
+    GameOutcome outcome = GameOutcome::Playing;
+};
+
 class SnakeEngine {
 public:
     void init(const MatchConfig& config);
+    SnakeSnapshotData exportSnapshot() const;
+    bool restoreFromSnapshot(const SnakeSnapshotData& data);
 
     void queueDirection(Direction dir);
     StepEvents update(float dt);
