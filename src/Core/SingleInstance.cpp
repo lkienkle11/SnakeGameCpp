@@ -117,7 +117,7 @@ struct SingleInstanceGuard::Impl {
 
 #ifdef _WIN32
     HANDLE mutexHandle = nullptr;
-    HANDLE firstPipe = INVALID_HANDLE_VALUE;
+    HANDLE stopEvent = nullptr;
     std::wstring mutexName;
     std::wstring pipeName;
 #else
@@ -172,9 +172,10 @@ bool SingleInstanceGuard::acquireOrActivateExisting(std::function<void()> onActi
         DWORD err = GetLastError();
         if (err != ERROR_ALREADY_EXISTS) {
             impl_->mutexHandle = hMtx;
-            impl_->firstPipe = CreateNamedPipeW(
+            impl_->stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+            HANDLE firstPipe = CreateNamedPipeW(
                 impl_->pipeName.c_str(),
-                PIPE_ACCESS_INBOUND,
+                PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED,
                 PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
                 PIPE_UNLIMITED_INSTANCES,
                 64,
@@ -183,14 +184,14 @@ bool SingleInstanceGuard::acquireOrActivateExisting(std::function<void()> onActi
                 nullptr);
 
             impl_->acquired.store(true);
-            impl_->ipcThread = std::thread([this]() {
-                HANDLE hPipe = impl_->firstPipe;
-                impl_->firstPipe = INVALID_HANDLE_VALUE;
+            impl_->ipcThread = std::thread([this, firstPipe]() {
+                HANDLE ioEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+                HANDLE hPipe = firstPipe;
                 while (!impl_->stopRequested.load()) {
                     if (hPipe == INVALID_HANDLE_VALUE) {
                         hPipe = CreateNamedPipeW(
                             impl_->pipeName.c_str(),
-                            PIPE_ACCESS_INBOUND,
+                            PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED,
                             PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
                             PIPE_UNLIMITED_INSTANCES,
                             64,
@@ -199,16 +200,61 @@ bool SingleInstanceGuard::acquireOrActivateExisting(std::function<void()> onActi
                             nullptr);
                     }
                     if (hPipe == INVALID_HANDLE_VALUE) {
-                        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                        if (impl_->stopEvent) {
+                            WaitForSingleObject(impl_->stopEvent, 50);
+                        } else {
+                            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                        }
                         continue;
                     }
-                    BOOL conn = ConnectNamedPipe(hPipe, nullptr)
-                                    ? TRUE
-                                    : (GetLastError() == ERROR_PIPE_CONNECTED ? TRUE : FALSE);
-                    if (conn && !impl_->stopRequested.load()) {
+
+                    ResetEvent(ioEvent);
+                    OVERLAPPED ov{};
+                    ov.hEvent = ioEvent;
+                    BOOL conn = ConnectNamedPipe(hPipe, &ov);
+                    bool connected = (conn != FALSE);
+                    if (!connected) {
+                        DWORD cErr = GetLastError();
+                        if (cErr == ERROR_PIPE_CONNECTED) {
+                            connected = true;
+                        } else if (cErr == ERROR_IO_PENDING) {
+                            HANDLE waits[2] = {impl_->stopEvent, ioEvent};
+                            DWORD waitCount = impl_->stopEvent ? 2 : 1;
+                            DWORD w = WaitForMultipleObjects(
+                                waitCount, impl_->stopEvent ? waits : &ioEvent, FALSE, INFINITE);
+                            if (impl_->stopEvent && w == WAIT_OBJECT_0) {
+                                CancelIoEx(hPipe, &ov);
+                                CloseHandle(hPipe);
+                                hPipe = INVALID_HANDLE_VALUE;
+                                break;
+                            }
+                            DWORD dummy = 0;
+                            connected = (GetOverlappedResult(hPipe, &ov, &dummy, TRUE) != FALSE);
+                        }
+                    }
+
+                    if (connected && !impl_->stopRequested.load()) {
                         char buf[64] = {};
                         DWORD read = 0;
-                        if (ReadFile(hPipe, buf, sizeof(buf) - 1, &read, nullptr) && read > 0) {
+                        ResetEvent(ioEvent);
+                        OVERLAPPED rOv{};
+                        rOv.hEvent = ioEvent;
+                        BOOL rOk = ReadFile(hPipe, buf, sizeof(buf) - 1, &read, &rOv);
+                        if (!rOk && GetLastError() == ERROR_IO_PENDING) {
+                            HANDLE waits[2] = {impl_->stopEvent, ioEvent};
+                            DWORD waitCount = impl_->stopEvent ? 2 : 1;
+                            DWORD rw = WaitForMultipleObjects(
+                                waitCount, impl_->stopEvent ? waits : &ioEvent, FALSE, 500);
+                            if ((impl_->stopEvent && rw == WAIT_OBJECT_0) || rw == WAIT_TIMEOUT) {
+                                CancelIoEx(hPipe, &rOv);
+                                read = 0;
+                            } else {
+                                if (!GetOverlappedResult(hPipe, &rOv, &read, FALSE)) {
+                                    read = 0;
+                                }
+                            }
+                        }
+                        if (read > 0 && !impl_->stopRequested.load()) {
                             impl_->activated.store(true);
                             std::function<void()> cb;
                             {
@@ -224,6 +270,9 @@ bool SingleInstanceGuard::acquireOrActivateExisting(std::function<void()> onActi
                 }
                 if (hPipe != INVALID_HANDLE_VALUE) {
                     CloseHandle(hPipe);
+                }
+                if (ioEvent) {
+                    CloseHandle(ioEvent);
                 }
             });
             return true;
@@ -274,6 +323,10 @@ bool SingleInstanceGuard::acquireOrActivateExisting(std::function<void()> onActi
                         if (pr > 0 && (pfd.revents & POLLIN)) {
                             int cli = ::accept(impl_->listenFd, nullptr, nullptr);
                             if (cli >= 0) {
+                                timeval tv{};
+                                tv.tv_sec = 0;
+                                tv.tv_usec = 500000;
+                                ::setsockopt(cli, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
                                 char buf[64] = {};
                                 ssize_t rd = ::recv(cli, buf, sizeof(buf) - 1, 0);
                                 ::close(cli);
@@ -313,17 +366,15 @@ void SingleInstanceGuard::release() {
     impl_->stopRequested.store(true);
 
 #ifdef _WIN32
-    // Unblock ConnectNamedPipe cleanly by touching the pipe if waiting
-    HANDLE hPoke = CreateFileW(impl_->pipeName.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (hPoke != INVALID_HANDLE_VALUE) {
-        CloseHandle(hPoke);
+    if (impl_->stopEvent) {
+        SetEvent(impl_->stopEvent);
     }
     if (impl_->ipcThread.joinable()) {
         impl_->ipcThread.join();
     }
-    if (impl_->firstPipe != INVALID_HANDLE_VALUE) {
-        CloseHandle(impl_->firstPipe);
-        impl_->firstPipe = INVALID_HANDLE_VALUE;
+    if (impl_->stopEvent) {
+        CloseHandle(impl_->stopEvent);
+        impl_->stopEvent = nullptr;
     }
     if (impl_->mutexHandle) {
         ReleaseMutex(impl_->mutexHandle);
