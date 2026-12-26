@@ -1,0 +1,28 @@
+{
+  "cmake.configureArgs": [
+    "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
+  ],
+  "cmake.buildDirectory": "${workspaceFolder}/build",
+  "clangd.arguments": [
+    "--compile-commands-dir=${workspaceFolder}/build",
+    "--background-index",
+    "--header-insertion=never",
+    "--completion-style=detailed"
+  ],
+  "C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools",
+  "C_Cpp.default.compileCommands": "${workspaceFolder}/build/compile_commands.json",
+  "C_Cpp.default.cppStandard": "c++17",
+  "C_Cpp.default.cStandard": "c17",
+  "C_Cpp.default.includePath": [
+    "${workspaceFolder}/include",
+    "${workspaceFolder}/third_party/json",
+    "${workspaceFolder}/third_party/httplib",
+    "${workspaceFolder}/third_party/stb",
+    "${workspaceFolder}/third_party/doctest",
+    "${workspaceFolder}/third_party/sfml/include",
+    "${workspaceFolder}/build/_deps/sfml-src/include"
+  ],
+  "C_Cpp.default.defines": [
+    "SNAKE_APP_VERSION=\"2.1.0\""
+  ]
+}
