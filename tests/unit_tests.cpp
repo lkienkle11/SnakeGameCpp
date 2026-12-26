@@ -1,6 +1,7 @@
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include <doctest.h>
 
+#include "Core/DataMigrator.hpp"
 #include "Core/I18n.hpp"
 #include "Core/Leaderboard.hpp"
 #include "Core/MapGenerator.hpp"
@@ -17,6 +18,8 @@
 
 #include <chrono>
 #include <filesystem>
+#include <fstream>
+#include <nlohmann/json.hpp>
 #include <thread>
 
 using namespace snake;
@@ -377,7 +380,7 @@ TEST_CASE("VersionInfo parses semver, loads vi/en history, and async UpdateCheck
     auto enEntries = loadVersionHistory("assets", "en");
     REQUIRE(viEntries.size() >= 5);
     REQUIRE(enEntries.size() >= 5);
-    CHECK(viEntries[0].version == "2.0.0");
+    CHECK(viEntries[0].version == "2.1.0");
     CHECK(viEntries[0].title != enEntries[0].title);
 
     auto relNew = parseGitHubReleaseJson(
@@ -699,4 +702,207 @@ TEST_CASE("v2.0.0 P2P room collision disambiguation, mutual pause, and reconnect
         }
         CHECK(orphan.snapshot().status == P2PStatus::ReconnectFailed);
     }
+}
+
+TEST_CASE("v2.1.0 DataMigrator preserves legacy user data and upgrades schemas safely") {
+    namespace fs = std::filesystem;
+    std::string dir = "test_v21_migration_dir";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+
+    // Legacy v1.x setting.json without schemaVersion, pause key, or system block
+    {
+        std::ofstream f(dir + "/setting.json");
+        f << R"({
+            "ingameName": "LegacyPlayer",
+            "language": "en",
+            "audio": { "musicVolume": 35, "moveVolume": 50, "eatVolume": 80, "crashVolume": 90 },
+            "controls": {
+                "left": { "keyCode": 0, "label": "A" },
+                "right": { "keyCode": 3, "label": "D" },
+                "up": { "keyCode": 22, "label": "W" },
+                "down": { "keyCode": 15, "label": "P" }
+            }
+        })";
+    }
+    // Legacy scores_1p.json missing timestamp/won
+    {
+        std::ofstream f(dir + "/scores_1p.json");
+        f << R"([{"name":"LegacyPlayer","score":420,"mapSize":"20x20"}])";
+    }
+    // Legacy online_history.json missing modeSummary/winnerName
+    {
+        std::ofstream f(dir + "/online_history.json");
+        f << R"([{"myName":"LegacyPlayer","opponentName":"Rival","myScore":200,"oppScore":150}])";
+    }
+    // Legacy session_1p.json missing v2.0+ MatchConfig delay/pause fields
+    {
+        std::ofstream f(dir + "/session_1p.json");
+        f << R"({
+            "savedAtIso": "2026-01-01 10:00:00",
+            "startedAtIso": "2026-01-01 09:58:00",
+            "engineData": {
+                "config": { "timeMode": 0, "mapSize": 1 },
+                "score": 140,
+                "rem": 45.0,
+                "fx": 5,
+                "fy": 6,
+                "currentDir": 1,
+                "snake": [[3,3]]
+            }
+        })";
+    }
+
+    MigrationSummary sum = DataMigrator::migrateAll(dir);
+    CHECK(sum.previousSchemaVersion == 1);
+    CHECK(sum.currentSchemaVersion == DataMigrator::kCurrentSchemaVersion);
+    CHECK(sum.migratedSettings);
+    CHECK(sum.migratedScores1P);
+    CHECK(sum.migratedOnlineHistory);
+    CHECK(sum.migratedSession1P);
+    CHECK(fs::exists(dir + "/setting.json.bak"));
+
+    // Verify old settings preserved and pause avoided keyCode 15 ('P') conflict
+    GameSettings loaded = GameSettings::defaults();
+    REQUIRE(loaded.loadFromFile(dir + "/setting.json"));
+    CHECK(loaded.ingameName == "LegacyPlayer");
+    CHECK(loaded.language == "en");
+    CHECK(loaded.musicVolume == 35);
+    CHECK(loaded.keyDown.keyCode == 15);
+    CHECK(loaded.keyPause.keyCode != 15);
+    CHECK_FALSE(loaded.hasDuplicateControls());
+    CHECK(loaded.restoreSinglePlayer);
+
+    // Verify legacy scores & history preserved
+    {
+        std::ifstream f(dir + "/scores_1p.json");
+        nlohmann::json arr = nlohmann::json::parse(f);
+        REQUIRE(arr.is_array());
+        REQUIRE(arr.size() == 1);
+        CHECK(arr[0]["name"] == "LegacyPlayer");
+        CHECK(arr[0]["score"] == 420);
+        CHECK(arr[0].contains("won"));
+    }
+    {
+        std::ifstream f(dir + "/online_history.json");
+        nlohmann::json arr = nlohmann::json::parse(f);
+        REQUIRE(arr.is_array());
+        REQUIRE(arr.size() == 1);
+        CHECK(arr[0]["opponentName"] == "Rival");
+        CHECK(arr[0].contains("modeSummary"));
+        CHECK(arr[0].contains("winnerName"));
+    }
+    {
+        std::ifstream f(dir + "/session_1p.json");
+        nlohmann::json s1 = nlohmann::json::parse(f);
+        CHECK(s1["engineData"]["score"] == 140);
+        CHECK(s1["engineData"]["config"].contains("startDelaySec"));
+        CHECK(s1["engineData"]["config"].contains("reconnectWaitSec"));
+    }
+
+    // Idempotent second run should not re-migrate settings
+    MigrationSummary sum2 = DataMigrator::migrateAll(dir);
+    CHECK(sum2.previousSchemaVersion == DataMigrator::kCurrentSchemaVersion);
+    CHECK_FALSE(sum2.migratedSettings);
+
+    fs::remove_all(dir);
+}
+
+TEST_CASE("v2.1.0 UpdateChecker release asset selection, markdown cleaning & in-app download") {
+    std::string cleaned = cleanReleaseNotesForUi(
+        "### Snake Arena v2.2.0\n- **Auto Updater** & `zero-loss` migration\n* Fixes [link](https://example.com)");
+    CHECK(cleaned.find("###") == std::string::npos);
+    CHECK(cleaned.find("**") == std::string::npos);
+    CHECK(cleaned.find('`') == std::string::npos);
+    CHECK(cleaned.find("Auto Updater") != std::string::npos);
+    CHECK(cleaned.find("link") != std::string::npos);
+
+    httplib::Server srv;
+    std::string payload(4096, 'U');
+    int port = srv.bind_to_any_port("127.0.0.1");
+    std::string baseUrl = "http://127.0.0.1:" + std::to_string(port);
+
+    srv.Get("/latest", [&](const httplib::Request&, httplib::Response& res) {
+        nlohmann::json j = {
+            {"tag_name", "v9.9.9"},
+            {"name", "Snake Arena v9.9.9"},
+            {"body", "### What is new\n- **Fast** update via `updater`"},
+            {"html_url", baseUrl + "/release"},
+            {"assets", nlohmann::json::array({
+                {{"name", "SnakeArena-9.9.9-win64-setup.exe"}, {"browser_download_url", baseUrl + "/dl/win-setup.exe"}, {"size", payload.size()}},
+                {{"name", "SnakeArena-9.9.9-win64-portable.zip"}, {"browser_download_url", baseUrl + "/dl/win-port.zip"}, {"size", payload.size()}},
+                {{"name", "SnakeArena-9.9.9-linux-amd64.deb"}, {"browser_download_url", baseUrl + "/dl/linux.deb"}, {"size", payload.size()}},
+                {{"name", "SnakeArena-9.9.9-macos-x86_64.dmg"}, {"browser_download_url", baseUrl + "/dl/macos.dmg"}, {"size", payload.size()}}
+            })}
+        };
+        res.set_content(j.dump(), "application/json");
+    });
+    srv.Get(R"(/dl/.*)", [&](const httplib::Request&, httplib::Response& res) {
+        res.set_content(payload, "application/octet-stream");
+    });
+
+    std::thread srvThread([&]() { srv.listen_after_bind(); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+
+    UpdateChecker checker;
+    checker.startCheckAsync(baseUrl + "/latest", "2.1.0");
+    for (int i = 0; i < 60; ++i) {
+        auto snap = checker.snapshot();
+        if (snap.checked && !snap.checking) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    auto snap = checker.snapshot();
+    REQUIRE(snap.updateAvailable);
+    REQUIRE(snap.assets.size() == 4);
+
+    ReleaseAsset picked = selectPlatformUpdateAsset(snap.assets, snap.latestVersion, false);
+    CHECK_FALSE(picked.downloadUrl.empty());
+
+    checker.startDownloadAndInstallAsync(snap, "", true);
+    for (int i = 0; i < 100; ++i) {
+        auto inst = checker.installSnapshot();
+        if (inst.phase == UpdateInstallPhase::ReadyToRestart ||
+            inst.phase == UpdateInstallPhase::Failed) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    auto inst = checker.installSnapshot();
+    CHECK(inst.phase == UpdateInstallPhase::ReadyToRestart);
+    CHECK(inst.downloadedBytes == payload.size());
+    CHECK(std::filesystem::exists(inst.downloadedPath));
+    std::filesystem::remove_all(std::filesystem::path(inst.downloadedPath).parent_path());
+
+    srv.stop();
+    srvThread.join();
+}
+
+TEST_CASE("v2.1.0 P2PManager blocks mismatched app versions on join") {
+    P2PManager host;
+    host.setAppVersionOverrideForTest("2.1.0");
+    uint16_t port = 54095;
+    REQUIRE(host.createRoom("HostVer", port, "445566"));
+
+    P2PManager guest;
+    guest.setAppVersionOverrideForTest("2.0.0");
+    REQUIRE(guest.joinRoom("GuestVer", "445566", port, "127.0.0.1", 4000));
+
+    for (int i = 0; i < 60; ++i) {
+        auto gs = guest.snapshot();
+        auto hs = host.snapshot();
+        if (gs.status == P2PStatus::Error && gs.versionMismatchError &&
+            !hs.peerVersionMismatchNotice.empty()) {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    }
+
+    auto gs = guest.snapshot();
+    auto hs = host.snapshot();
+    CHECK(gs.status == P2PStatus::Error);
+    CHECK(gs.versionMismatchError);
+    CHECK(gs.mismatchOpponentVersion == "2.1.0");
+    CHECK_FALSE(hs.opponentConnected);
+    CHECK(hs.peerVersionMismatchNotice == "2.0.0");
+
+    host.consumeVersionMismatchNotice();
+    CHECK(host.snapshot().peerVersionMismatchNotice.empty());
 }

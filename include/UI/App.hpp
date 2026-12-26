@@ -63,6 +63,7 @@ struct AppOptions {
     bool headless = false;
     std::string dataDir = ".";
     std::string assetsDir = "assets";
+    std::string executablePath;
     uint16_t discoveryPort = 0; // optional override for testing
     std::string updateUrl;      // optional override for testing
 };

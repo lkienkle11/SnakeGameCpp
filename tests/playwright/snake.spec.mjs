@@ -438,10 +438,10 @@ test.describe('Snake Arena C++ SFML 3 E2E Verification', () => {
     const mockServer = http.createServer((req, res) => {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({
-        tag_name: 'v2.1.0',
-        name: null,
-        body: null,
-        html_url: 'https://github.com/lkienkle11/SnakeGameCpp/releases/tag/v2.1.0'
+        tag_name: 'v2.2.0',
+        name: 'Snake Arena v2.2.0',
+        body: '### Release v2.2.0\n- **Auto Updater** downloads & replaces directly without `manual steps`\n- Automatic data migration for old saves',
+        html_url: 'https://github.com/lkienkle11/SnakeGameCpp/releases/tag/v2.2.0'
       }));
     });
     await new Promise((resolve) => mockServer.listen(0, '127.0.0.1', resolve));
@@ -464,9 +464,9 @@ test.describe('Snake Arena C++ SFML 3 E2E Verification', () => {
         await sleep(100);
       }
       const stUpd = await getState(page);
-      expect(stUpd.appVersion).toBe('2.0.0');
+      expect(stUpd.appVersion).toBe('2.1.0');
       expect(stUpd.updateAvailable).toBeTruthy();
-      expect(stUpd.latestVersion).toBe('v2.1.0');
+      expect(stUpd.latestVersion).toBe('v2.2.0');
       expect(stUpd.showUpdateModal).toBeTruthy();
       await page.screenshot({ path: path.join(ARTIFACTS_DIR, '18-update-available-modal.png') });
 

@@ -6,6 +6,8 @@
 #include <SFML/Graphics/Sprite.hpp>
 #include <SFML/Window/Clipboard.hpp>
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <sstream>
 
@@ -320,13 +322,16 @@ void App::renderVersionHistoryModal(sf::RenderTarget& target, float dt) {
 
 void App::renderUpdateModal(sf::RenderTarget& target, float dt) {
     auto upd = updateChecker_.snapshot();
+    auto inst = updateChecker_.installSnapshot();
+
     sf::RectangleShape dim({theme::kWindowW * 1.8f, theme::kWindowH * 1.8f});
     dim.setPosition({-400.0f, -200.0f});
     dim.setFillColor(sf::Color(4, 8, 18, 200));
     target.draw(dim);
 
-    sf::FloatRect modal{{270.0f, 195.0f}, {580.0f, 300.0f}};
-    drawRoundedRect(target, modal, 18.0f, theme::BgSurface, theme::EmeraldBright, 1.5f);
+    sf::FloatRect modal{{260.0f, 185.0f}, {600.0f, 330.0f}};
+    sf::Color borderCol = (inst.phase == UpdateInstallPhase::Failed) ? theme::Rose : theme::EmeraldBright;
+    drawRoundedRect(target, modal, 18.0f, theme::BgSurface, borderCol, 1.5f);
 
     float mx = modal.position.x + 28.0f;
     float my = modal.position.y + 26.0f;
@@ -335,9 +340,8 @@ void App::renderUpdateModal(sf::RenderTarget& target, float dt) {
     drawIcon(target, IconType::Zap, {mx + 14.0f, my + 14.0f}, 24.0f, theme::EmeraldBright);
     text_.draw(target, tr("update.dialog_title"), {mx + 34.0f, my}, 22, theme::TextPrimary, true);
 
-    std::string body = trFmt("update.dialog_body",
-                             {upd.latestVersion.empty() ? "latest" : upd.latestVersion,
-                              std::string("v") + kAppVersion});
+    std::string latestVer = upd.latestVersion.empty() ? "latest" : upd.latestVersion;
+    std::string body = trFmt("update.dialog_body", {latestVer, std::string("v") + kAppVersion});
     auto bodyLines = wrapTextLines(text_, body, 15, mw);
     float ly = my + 48.0f;
     for (const auto& ln : bodyLines) {
@@ -345,9 +349,55 @@ void App::renderUpdateModal(sf::RenderTarget& target, float dt) {
         ly += 24.0f;
     }
 
-    if (!upd.releaseNotes.empty()) {
-        std::string preview = upd.releaseNotes;
-        std::replace(preview.begin(), preview.end(), '\n', ' ');
+    bool inProgress = (inst.phase == UpdateInstallPhase::Downloading ||
+                       inst.phase == UpdateInstallPhase::Installing ||
+                       inst.phase == UpdateInstallPhase::ReadyToRestart);
+
+    if (inProgress) {
+        std::string statusMsg = (inst.phase == UpdateInstallPhase::Downloading)
+                                    ? trFmt("update.downloading", {latestVer})
+                                    : tr("update.installing");
+        text_.draw(target, statusMsg, {mx, ly + 12.0f}, 14, theme::Sky, true);
+
+        float barY = ly + 42.0f;
+        sf::FloatRect track{{mx, barY}, {mw, 14.0f}};
+        drawRoundedRect(target, track, 7.0f, theme::BgInput, theme::BorderSubtle, 1.0f);
+        float fillFrac = (inst.phase == UpdateInstallPhase::Downloading)
+                             ? std::clamp(inst.progress, 0.05f, 1.0f)
+                             : 1.0f;
+        drawRoundedRect(target, {{mx, barY}, {std::max(14.0f, mw * fillFrac), 14.0f}},
+                        7.0f, theme::EmeraldBright);
+
+        std::string pctTxt;
+        if (inst.phase == UpdateInstallPhase::Downloading) {
+            if (inst.totalBytes > 0) {
+                int pct = static_cast<int>(std::round(inst.progress * 100.0f));
+                double dlMb = static_cast<double>(inst.downloadedBytes) / (1024.0 * 1024.0);
+                double totMb = static_cast<double>(inst.totalBytes) / (1024.0 * 1024.0);
+                char buf[64];
+                std::snprintf(buf, sizeof(buf), "%d%% (%.1f / %.1f MB)", pct, dlMb, totMb);
+                pctTxt = buf;
+            } else {
+                double dlMb = static_cast<double>(inst.downloadedBytes) / (1024.0 * 1024.0);
+                char buf[64];
+                std::snprintf(buf, sizeof(buf), "%.1f MB...", dlMb);
+                pctTxt = buf;
+            }
+        } else {
+            pctTxt = "100%";
+        }
+        text_.draw(target, inst.assetName, {mx, barY + 22.0f}, 12, theme::TextSecondary, false);
+        text_.draw(target, pctTxt, {mx + mw, barY + 22.0f}, 12, theme::EmeraldBright, true, TextAlign::Right);
+    } else if (inst.phase == UpdateInstallPhase::Failed) {
+        std::string errMsg = trFmt("update.failed", {inst.errorMessage});
+        auto errLines = wrapTextLines(text_, errMsg, 13, mw);
+        float ey = ly + 12.0f;
+        for (size_t i = 0; i < errLines.size() && i < 3; ++i) {
+            text_.draw(target, errLines[i], {mx, ey}, 13, theme::RoseSoft, false);
+            ey += 20.0f;
+        }
+    } else if (!upd.releaseNotes.empty()) {
+        std::string preview = cleanReleaseNotesForUi(upd.releaseNotes);
         auto noteLines = wrapTextLines(text_, preview, 13, mw);
         float ny = ly + 10.0f;
         for (size_t i = 0; i < noteLines.size() && i < 3; ++i) {
@@ -361,21 +411,18 @@ void App::renderUpdateModal(sf::RenderTarget& target, float dt) {
     float footY = modal.position.y + modal.size.y - 68.0f;
     if (drawButton(target, text_, {{mx, footY}, {180.0f, 44.0f}}, tr("update.later"),
                    {ButtonStyle::Variant::Secondary, IconType::Close, false, 14},
-                   nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
+                   nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt, !inProgress)) {
         sound_.playClick();
+        updateChecker_.resetInstallStatus();
         showUpdateModal_ = false;
     }
 
-    if (drawButton(target, text_, {{mx + mw - 220.0f, footY}, {220.0f, 44.0f}}, tr("update.now"),
+    std::string actLabel = (inst.phase == UpdateInstallPhase::Failed) ? tr("update.retry") : tr("update.now");
+    if (drawButton(target, text_, {{mx + mw - 230.0f, footY}, {230.0f, 44.0f}}, actLabel,
                    {ButtonStyle::Variant::Primary, IconType::Zap, false, 14},
-                   nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
+                   nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt, !inProgress)) {
         sound_.playClick();
-        std::string url = upd.releaseUrl.empty() ? kGithubReleasesUrl : upd.releaseUrl;
-        sf::Clipboard::setString(url);
-        openUrlCrossPlatform(url.c_str());
-        toastText_ = trFmt("update.opened", {upd.latestVersion});
-        toastTimer_ = 2.5f;
-        showUpdateModal_ = false;
+        updateChecker_.startDownloadAndInstallAsync(upd, opts_.executablePath);
     }
 }
 
@@ -1061,7 +1108,8 @@ void App::renderMultiJoinCode(sf::RenderTarget& target, float dt) {
         for (size_t i = 0; i < maxShow; ++i) {
             const auto& r = snap.discoveredRooms[i];
             std::string statusTag = r.isFull ? tr("multi.room_full_tag") : tr("multi.room_open_tag");
-            std::string label = r.hostName + " · " + r.hostIp + " (#" + r.roomUid.substr(0, 6) + ") · " +
+            std::string verTag = r.appVersion.empty() ? "" : (" · v" + r.appVersion);
+            std::string label = r.hostName + " · " + r.hostIp + verTag + " (#" + r.roomUid.substr(0, 6) + ") · " +
                                 std::to_string(r.pingMs) + "ms · " + statusTag;
             if (drawButton(target, text_, {{x, ry}, {w, 56.0f}}, label,
                            {r.isFull ? ButtonStyle::Variant::Ghost : ButtonStyle::Variant::Secondary, IconType::Users, false, 14},
@@ -1103,18 +1151,41 @@ void App::renderMultiJoinCode(sf::RenderTarget& target, float dt) {
         text_.draw(target, trFmt("multi.searching_time", {std::to_string(secElapsed), std::to_string(secTotal)}),
                    {x, card.position.y + 206.0f}, 14, theme::Sky, true);
     } else if (!multiError_.empty()) {
-        text_.draw(target, multiError_, {x, card.position.y + 202.0f}, 13, theme::Rose, false);
-        text_.draw(target, tr("multi.firewall_hint"), {x, card.position.y + 224.0f}, 11, theme::TextMuted, false);
+        auto errLines = wrapTextLines(text_, multiError_, 13, w);
+        float ey = card.position.y + 202.0f;
+        for (size_t i = 0; i < errLines.size() && i < 2; ++i) {
+            text_.draw(target, errLines[i], {x, ey}, 13, theme::Rose, false);
+            ey += 18.0f;
+        }
+        if (!snap.versionMismatchError) {
+            text_.draw(target, tr("multi.firewall_hint"), {x, card.position.y + 236.0f}, 11, theme::TextMuted, false);
+        }
     }
 
-    if (drawButton(target, text_, {{x, card.position.y + 258.0f}, {150.0f, 46.0f}}, tr("common.back"),
+    if (drawButton(target, text_, {{x, card.position.y + 258.0f}, {140.0f, 46.0f}}, tr("common.back"),
                    {ButtonStyle::Variant::Ghost, IconType::Back, false, 15},
                    nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
         p2p_.leaveRoom();
         switchScreen(Screen::MultiMenu);
     }
 
-    if (drawButton(target, text_, {{x + w - 200.0f, card.position.y + 258.0f}, {200.0f, 46.0f}}, tr("multi.join_btn"),
+    if (snap.versionMismatchError) {
+        if (drawButton(target, text_, {{x + 150.0f, card.position.y + 258.0f}, {170.0f, 46.0f}},
+                       tr("update.now"),
+                       {ButtonStyle::Variant::Primary, IconType::Zap, false, 13},
+                       nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
+            sound_.playClick();
+            auto upd = updateChecker_.snapshot();
+            if (upd.updateAvailable) {
+                showUpdateModal_ = true;
+            } else {
+                manualCheckPendingToast_ = true;
+                updateChecker_.startCheckAsync(opts_.updateUrl);
+            }
+        }
+    }
+
+    if (drawButton(target, text_, {{x + w - 160.0f, card.position.y + 258.0f}, {160.0f, 46.0f}}, tr("multi.join_btn"),
                    {ButtonStyle::Variant::Primary, IconType::Check, false, 15},
                    nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt,
                    !searching && joinCodeInput_.value.size() == 6)) {

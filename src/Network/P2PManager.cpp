@@ -1,6 +1,7 @@
 #include "Network/P2PManager.hpp"
 #include "Core/I18n.hpp"
 #include "Core/Utf8Utils.hpp"
+#include "Core/VersionInfo.hpp"
 #include <SFML/Network/IpAddress.hpp>
 #include <SFML/Network/UdpSocket.hpp>
 #include <algorithm>
@@ -413,6 +414,15 @@ struct P2PManager::Impl {
     float localStepAccum = 0.0f;
     SnakeSnapshotData savedFallbackMyEngine{};
     std::atomic<int> simExtraLatencyMs{0};
+    std::string appVersion = kAppVersion;
+
+    static bool versionsMatch(const std::string& a, const std::string& b) {
+        if (a.empty() || b.empty()) return false;
+        Semver sa = parseSemver(a);
+        Semver sb = parseSemver(b);
+        if (sa.valid && sb.valid) return compareSemver(sa, sb) == 0;
+        return a == b;
+    }
 
     void sendJson(NativeUdpSocket& sock, const nlohmann::json& j, sf::IpAddress addr, unsigned short port) {
         std::string payload = j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
@@ -483,6 +493,14 @@ struct P2PManager::Impl {
     }
 
     bool beginJoinSelectedRoomLocked(const DiscoveredRoom& room) {
+        if (room.versionMismatch || !versionsMatch(room.appVersion, appVersion)) {
+            snap.status = P2PStatus::Error;
+            snap.versionMismatchError = true;
+            snap.mismatchOpponentVersion = room.appVersion.empty() ? "?" : room.appVersion;
+            snap.errorMessage = trFmt("err.p2p.version_mismatch",
+                                      {appVersion, snap.mismatchOpponentVersion});
+            return false;
+        }
         if (areNamesEqualCaseSensitive(room.hostName, snap.myName)) {
             snap.status = P2PStatus::Error;
             snap.errorMessage = tr("err.p2p.dup_name");
@@ -521,6 +539,7 @@ struct P2PManager::Impl {
         nlohmann::json joinReq = {
             {"type", "JOIN_REQ"},
             {"proto", P2PManager::kProtocolVersion},
+            {"appVersion", appVersion},
             {"roomCode", snap.roomCode},
             {"roomUid", room.roomUid},
             {"playerName", snap.myName},
@@ -1014,6 +1033,16 @@ void P2PManager::setSimulatedExtraLatencyMs(int ms) {
     impl_->simExtraLatencyMs.store(ms < 0 ? 0 : ms);
 }
 
+void P2PManager::setAppVersionOverrideForTest(const std::string& ver) {
+    std::lock_guard<std::mutex> lk(impl_->mtx);
+    impl_->appVersion = ver.empty() ? std::string(kAppVersion) : ver;
+}
+
+void P2PManager::consumeVersionMismatchNotice() {
+    std::lock_guard<std::mutex> lk(impl_->mtx);
+    impl_->snap.peerVersionMismatchNotice.clear();
+}
+
 P2PSnapshot P2PManager::snapshot() const {
     std::lock_guard<std::mutex> lk(impl_->mtx);
     return impl_->snap;
@@ -1057,9 +1086,14 @@ void P2PManager::workerLoop() {
         }
         bool full = impl_->snap.opponentConnected;
         bool dup = areNamesEqualCaseSensitive(guestName, impl_->snap.myName);
+        std::string guestVer = j.value("appVersion", "");
+        if (!guestVer.empty() && !Impl::versionsMatch(guestVer, impl_->appVersion)) {
+            impl_->snap.peerVersionMismatchNotice = guestVer;
+        }
         nlohmann::json ok = {
             {"type", "DISCOVER_ACK"},
             {"proto", kProtocolVersion},
+            {"appVersion", impl_->appVersion},
             {"roomCode", impl_->snap.roomCode},
             {"roomUid", impl_->snap.roomUid},
             {"hostName", impl_->snap.myName},
@@ -1196,6 +1230,7 @@ void P2PManager::workerLoop() {
                     nlohmann::json announce = {
                         {"type", "HOST_ANNOUNCE"},
                         {"proto", kProtocolVersion},
+                        {"appVersion", impl_->appVersion},
                         {"roomCode", impl_->snap.roomCode},
                         {"roomUid", impl_->snap.roomUid},
                         {"hostName", impl_->snap.myName},
@@ -1265,6 +1300,7 @@ void P2PManager::workerLoop() {
                                         nlohmann::json probe = {
                                             {"type", "DISCOVER"},
                                             {"proto", kProtocolVersion},
+                                            {"appVersion", impl_->appVersion},
                                             {"roomCode", impl_->snap.roomCode},
                                             {"playerName", impl_->snap.myName},
                                             {"playerPlatform", impl_->snap.myPlatform},
@@ -1283,6 +1319,7 @@ void P2PManager::workerLoop() {
                         nlohmann::json probe = {
                             {"type", "DISCOVER"},
                             {"proto", kProtocolVersion},
+                            {"appVersion", impl_->appVersion},
                             {"roomCode", impl_->snap.roomCode},
                             {"playerName", impl_->snap.myName},
                             {"playerPlatform", impl_->snap.myPlatform},
@@ -1399,6 +1436,7 @@ void P2PManager::workerLoop() {
                                 nlohmann::json probe = {
                                     {"type", "DISCOVER"},
                                     {"proto", kProtocolVersion},
+                                    {"appVersion", impl_->appVersion},
                                     {"roomCode", impl_->snap.roomCode},
                                     {"playerName", impl_->snap.myName},
                                     {"playerPlatform", impl_->snap.myPlatform},
@@ -1475,7 +1513,12 @@ void P2PManager::workerLoop() {
                             if (!msgUid.empty() && !impl_->snap.roomUid.empty() && msgUid != impl_->snap.roomUid) continue;
                             std::string reason = j.value("reason", "");
                             impl_->snap.status = P2PStatus::Error;
-                            if (reason == "ROOM_FULL") {
+                            if (reason == "VERSION_MISMATCH") {
+                                std::string hv = j.value("hostVersion", "?");
+                                impl_->snap.versionMismatchError = true;
+                                impl_->snap.mismatchOpponentVersion = hv;
+                                impl_->snap.errorMessage = trFmt("err.p2p.version_mismatch", {impl_->appVersion, hv});
+                            } else if (reason == "ROOM_FULL") {
                                 impl_->snap.errorMessage = tr("err.p2p.full");
                             } else if (reason == "DUP_NAME") {
                                 impl_->snap.errorMessage = tr("err.p2p.dup_name");
@@ -1498,11 +1541,13 @@ void P2PManager::workerLoop() {
                             rm.hostName = j.value("hostName", "");
                             rm.hostPlatform = j.value("hostPlatform", "Unknown");
                             rm.hostIp = senderIp->toString();
+                            rm.appVersion = j.value("appVersion", "1.x");
                             rm.hostGamePort = j.value("hostGamePort", static_cast<unsigned short>(0));
                             rm.pingMs = rtt;
                             rm.isFull = j.value("isFull", false);
                             rm.dupName = j.value("dupName", false) ||
                                          areNamesEqualCaseSensitive(rm.hostName, impl_->snap.myName);
+                            rm.versionMismatch = !Impl::versionsMatch(rm.appVersion, impl_->appVersion);
                             if (j.contains("config")) rm.config = jsonToMatchConfig(j["config"]);
 
                             bool foundExisting = false;
@@ -1521,6 +1566,18 @@ void P2PManager::workerLoop() {
                             if (!msgUid.empty() && msgUid != impl_->snap.roomUid) continue;
                             std::string guestName = j.value("playerName", "");
                             std::string guestPlatform = j.value("playerPlatform", "Unknown");
+                            std::string guestVer = j.value("appVersion", "");
+                            if (guestVer.empty() || !Impl::versionsMatch(guestVer, impl_->appVersion)) {
+                                impl_->snap.peerVersionMismatchNotice = guestVer.empty() ? "1.x" : guestVer;
+                                nlohmann::json err = {
+                                    {"type", "JOIN_ERR"},
+                                    {"roomUid", impl_->snap.roomUid},
+                                    {"reason", "VERSION_MISMATCH"},
+                                    {"hostVersion", impl_->appVersion},
+                                };
+                                impl_->sendJson(impl_->gameSock, err, *senderIp, senderPort);
+                                continue;
+                            }
                             if (impl_->snap.opponentConnected) {
                                 nlohmann::json err = {{"type", "JOIN_ERR"}, {"roomUid", impl_->snap.roomUid}, {"reason", "ROOM_FULL"}};
                                 impl_->sendJson(impl_->gameSock, err, *senderIp, senderPort);

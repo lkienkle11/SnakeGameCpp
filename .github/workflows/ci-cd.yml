@@ -107,16 +107,16 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist/win-pkg | Out-Null
           Copy-Item build/SnakeGame.exe dist/win-pkg/SnakeGame.exe
           Copy-Item -Recurse assets dist/win-pkg/assets
-          Compress-Archive -Path dist/win-pkg/* -DestinationPath dist/SnakeArena-2.0.0-win64-portable.zip -Force
-          Copy-Item build/SnakeGame.exe dist/SnakeArena-2.0.0-win64.exe
+          Compress-Archive -Path dist/win-pkg/* -DestinationPath dist/SnakeArena-2.1.0-win64-portable.zip -Force
+          Copy-Item build/SnakeGame.exe dist/SnakeArena-2.1.0-win64.exe
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" packaging/windows_installer.iss
       - uses: actions/upload-artifact@v4
         with:
           name: windows-dist
           path: |
-            dist/SnakeArena-2.0.0-win64-setup.exe
-            dist/SnakeArena-2.0.0-win64.exe
-            dist/SnakeArena-2.0.0-win64-portable.zip
+            dist/SnakeArena-2.1.0-win64-setup.exe
+            dist/SnakeArena-2.1.0-win64.exe
+            dist/SnakeArena-2.1.0-win64-portable.zip
 
   cd-linux:
     name: CD Build & Package (Linux .deb)
@@ -152,13 +152,13 @@ jobs:
           test -n "$CODE"
           .tmp/linux-build/p2p_cross_peer guest CdLinuxGuest 54008 "$CODE" 127.0.0.1
           wait "$H_PID"
-          dpkg-deb -I dist/SnakeArena-2.0.0-linux-*.deb
-          apt-get install -y ./dist/SnakeArena-2.0.0-linux-*.deb
+          dpkg-deb -I dist/SnakeArena-2.1.0-linux-*.deb
+          apt-get install -y ./dist/SnakeArena-2.1.0-linux-*.deb
           which snake-arena
       - uses: actions/upload-artifact@v4
         with:
           name: linux-dist
-          path: dist/SnakeArena-2.0.0-linux-*.deb
+          path: dist/SnakeArena-2.1.0-linux-*.deb
 
   cd-macos:
     name: CD Build & Package (macOS .dmg / .pkg)
@@ -185,11 +185,11 @@ jobs:
         with:
           name: macos-dist
           path: |
-            dist/SnakeArena-2.0.0-macos*.dmg
-            dist/SnakeArena-2.0.0-macos*.pkg
+            dist/SnakeArena-2.1.0-macos*.dmg
+            dist/SnakeArena-2.1.0-macos*.pkg
 
   cd-release:
-    name: CD Deploy GitHub Release v2.0.0
+    name: CD Deploy GitHub Release v2.1.0
     needs: [cd-windows, cd-linux, cd-macos]
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
@@ -197,18 +197,17 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: all-artifacts
-      - name: Create GitHub Release v2.0.0
+      - name: Create GitHub Release v2.1.0
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.0.0
-          name: Snake Arena v2.0.0
+          tag_name: v2.1.0
+          name: Snake Arena v2.1.0
           body: |
-            ### Snake Arena v2.0.0
-            - **Duplicate Keybind Guard & Indicators**: Real-time duplicate key prevention in Controls + red warning triangle indicators on Main Menu, Controls tab, and conflicting rows, plus Start guard modal
-            - **Pause System (1P & 2P)**: Customizable Pause shortcut (default `P`) and bottom-right Pause button; 2P mutual pause confirmation wait (`10–180s` or Not set) and synchronized resume
-            - **Countdown Delay**: Pre-game, post-pause, and post-restore countdown (`Not set`, `3s`, `5s`, `10s`, `15s`)
-            - **Crash / Exit Restore (1P) & Reconnect (2P)**: System tab toggle for 1P session restore (`session_1p.json`) and 2P disconnect reconnect window (`60–600s` or None) restoring full match state
-            - **2P Lobby & LAN Collision Upgrades**: Left-aligned vertical scrollable match info box, unique `roomUid` disambiguation for identical 6-digit codes on LAN, and international Unicode digit input validation
+            ### Snake Arena v2.1.0
+            - **In-App Auto-Updater**: Clicking Update Now downloads the platform release installer/package directly inside the app, installs/replaces the previous build, and relaunches automatically without losing user data
+            - **Automatic User Data Migration**: Safely migrates legacy `setting.json`, `scores_1p.json`, `online_history.json`, and `session_1p.json` across schema versions while creating `.bak` backups and preserving all existing progress
+            - **Clean Release Notes Preview**: Strips raw Markdown syntax (`###`, `**`, backticks) in the Update Available modal
+            - **2P Version Mismatch Guard**: Blocks LAN P2P joins between mismatched app versions and notifies both Host and Guest to update to the same version
           draft: false
           prerelease: false
           files: |

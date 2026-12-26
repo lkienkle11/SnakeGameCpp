@@ -6,8 +6,11 @@
 #include <windows.h>
 #endif
 
-#ifdef __APPLE__
+#if defined(__APPLE__)
 #include <mach-o/dyld.h>
+#include <filesystem>
+#elif defined(__linux__)
+#include <unistd.h>
 #include <filesystem>
 #endif
 
@@ -16,6 +19,9 @@ int main(int argc, char** argv) {
     SetConsoleOutputCP(CP_UTF8);
 #endif
     snake::ui::AppOptions opts;
+    if (argc > 0 && argv[0]) {
+        opts.executablePath = argv[0];
+    }
     bool hasDataFlag = false;
     bool hasAssetsFlag = false;
     for (int i = 1; i < argc; ++i) {
@@ -47,6 +53,7 @@ int main(int argc, char** argv) {
             std::error_code ec;
             fs::path exePath = fs::weakly_canonical(fs::path(exeBuf.c_str()), ec);
             if (!ec) {
+                opts.executablePath = exePath.string();
                 fs::path bundleAssets = exePath.parent_path() / ".." / "Resources" / "assets";
                 if (fs::exists(bundleAssets, ec)) {
                     if (!hasAssetsFlag) {
