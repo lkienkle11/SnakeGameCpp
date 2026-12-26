@@ -1,6 +1,26 @@
 {
   "versions": [
     {
+      "version": "2.2.0",
+      "date": "2026-12-26",
+      "titles": {
+        "vi": "v2.2.0 — Giao diện Responsive đa thiết bị & Sửa chồng chữ Lịch sử cập nhật",
+        "en": "v2.2.0 — Mobile & Tablet Responsive UI and Version History Overlap Fix"
+      },
+      "notes": {
+        "vi": [
+          "Tái thiết kế responsive toàn diện cho Mobile (<600px), Tablet (600–959px) và Desktop ở mọi màn hình Menu, Cài đặt, Sảnh chờ 2P, Modal và Gameplay HUD.",
+          "Sửa lỗi tiêu đề dài bị ghi đè lên ngày tháng ở danh sách bản cập nhật nhờ tự động ngắt dòng theo độ rộng thực của chữ in đậm.",
+          "Hỗ trợ thu gọn logo, chia tab 2 hàng trên màn hình hẹp, xếp dọc thẻ người chơi 2P và tách gọn badge trạng thái HUD."
+        ],
+        "en": [
+          "Added responsive Mobile (<600px), Tablet (600–959px), and Desktop breakpoints across Menu, Settings tabs, 2P Lobby/Host Settings, Modals, and Gameplay HUD.",
+          "Fixed long Version History release titles overlapping release dates via bold-width-aware multi-line wrapping.",
+          "Added adaptive logo scaling, 2-row narrow Settings tabs, stacked 2P lobby player cards, and collision-free mobile HUD badges."
+        ]
+      }
+    },
+    {
       "version": "2.1.0",
       "date": "2026-12-26",
       "titles": {

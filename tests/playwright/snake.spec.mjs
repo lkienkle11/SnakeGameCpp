@@ -185,7 +185,7 @@ test.describe('Snake Arena C++ SFML 3 E2E Verification', () => {
       await page.keyboard.press('KeyK');
       await sleep(150);
       await page.screenshot({ path: path.join(ARTIFACTS_DIR, '06-keybind-dialog.png') });
-      await clickCanvas(page, 672, 403); // Confirm
+      await clickCanvas(page, 672, 438); // Confirm
       await sleep(200);
       saved = JSON.parse(fs.readFileSync(settingPath, 'utf8'));
       expect(saved.controls.left.label).toBe('K');
@@ -356,7 +356,7 @@ test.describe('Snake Arena C++ SFML 3 E2E Verification', () => {
       await clickCanvas(pageGuest, 420, 276);
       await pageGuest.keyboard.type(roomCode);
       await sleep(100);
-      await clickCanvas(pageGuest, 700, 419); // Vào phòng
+      await clickCanvas(pageGuest, 700, 459); // Vào phòng
       await waitForScreen(pageGuest, 'MultiLobby', 6000);
 
       // Verify host sees opponent connected
@@ -438,10 +438,10 @@ test.describe('Snake Arena C++ SFML 3 E2E Verification', () => {
     const mockServer = http.createServer((req, res) => {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({
-        tag_name: 'v2.2.0',
-        name: 'Snake Arena v2.2.0',
-        body: '### Release v2.2.0\n- **Auto Updater** downloads & replaces directly without `manual steps`\n- Automatic data migration for old saves',
-        html_url: 'https://github.com/lkienkle11/SnakeGameCpp/releases/tag/v2.2.0'
+        tag_name: 'v2.3.0',
+        name: 'Snake Arena v2.3.0',
+        body: '### Release v2.3.0\n- **Auto Updater** downloads & replaces directly without `manual steps`\n- Automatic data migration for old saves',
+        html_url: 'https://github.com/lkienkle11/SnakeGameCpp/releases/tag/v2.3.0'
       }));
     });
     await new Promise((resolve) => mockServer.listen(0, '127.0.0.1', resolve));
@@ -464,9 +464,9 @@ test.describe('Snake Arena C++ SFML 3 E2E Verification', () => {
         await sleep(100);
       }
       const stUpd = await getState(page);
-      expect(stUpd.appVersion).toBe('2.1.0');
+      expect(stUpd.appVersion).toBe('2.2.0');
       expect(stUpd.updateAvailable).toBeTruthy();
-      expect(stUpd.latestVersion).toBe('v2.2.0');
+      expect(stUpd.latestVersion).toBe('v2.3.0');
       expect(stUpd.showUpdateModal).toBeTruthy();
       await page.screenshot({ path: path.join(ARTIFACTS_DIR, '18-update-available-modal.png') });
 
@@ -577,7 +577,7 @@ test.describe('Snake Arena C++ SFML 3 E2E Verification', () => {
       expect(st.hasDuplicateControls).toBeTruthy();
       await page.screenshot({ path: path.join(ARTIFACTS_DIR, '22-restore-1p-modal.png') });
 
-      await clickCanvas(page, 368, 404);
+      await clickCanvas(page, 368, 433);
       await sleep(200);
       expect((await getState(page)).showRestore1PModal).toBeFalsy();
       await page.screenshot({ path: path.join(ARTIFACTS_DIR, '23-mainmenu-dup-warning.png') });
@@ -587,10 +587,88 @@ test.describe('Snake Arena C++ SFML 3 E2E Verification', () => {
       expect((await getState(page)).showDupKeysDialog).toBeTruthy();
       await page.screenshot({ path: path.join(ARTIFACTS_DIR, '24-dup-keys-guard-dialog.png') });
 
-      await clickCanvas(page, 560, 406);
+      await clickCanvas(page, 560, 433);
       await waitForScreen(page, 'Settings');
       await sleep(200);
       await page.screenshot({ path: path.join(ARTIFACTS_DIR, '25-settings-controls-dup-triangles.png') });
+    } finally {
+      proc.kill();
+    }
+  });
+
+  test('6. Responsive UI Breakpoints (Mobile 390x844 & Tablet 768x1024) + Version History Zero-Overlap', async ({ page }) => {
+    const dataDir = path.join(ROOT, '.tmp', 'e2e_run6_resp');
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.writeFileSync(path.join(dataDir, 'setting.json'), JSON.stringify({
+      ingameName: 'ResponsiveTester',
+      language: 'vi'
+    }));
+
+    const port = 18107;
+    const proc = launchGameInstance(port, dataDir, 54096);
+
+    try {
+      await waitForBridge(port);
+      await page.goto(`http://127.0.0.1:${port}/`);
+      await waitForScreen(page, 'MainMenu');
+
+      // --- 1. Mobile Portrait (390x844) ---
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.evaluate(() => window.resizeGameWindow(390, 844));
+      await sleep(300);
+      const mobSt = await getState(page);
+      expect(mobSt.windowW).toBe(390);
+      expect(mobSt.windowH).toBe(844);
+      expect(mobSt.deviceClass).toBe('mobile');
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, '26-mobile-menu.png') });
+
+      // Click About on Mobile (card top~215.7, 3rd button "Thông tin chi tiết" center ~(195, 408))
+      await clickCanvas(page, 195, 408);
+      await waitForScreen(page, 'About');
+      await sleep(200);
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, '27-mobile-about.png') });
+
+      // Click Version History on Mobile ("Thông tin phiên bản" center ~(195, 530))
+      await clickCanvas(page, 195, 530);
+      await sleep(250);
+      expect((await getState(page)).showVersionHistoryModal).toBeTruthy();
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, '28-mobile-version-history.png') });
+
+      // Close modal ("Đóng" at right foot ~(292, 724)) -> Back to MainMenu ("Quay lại" ~(195, 580))
+      await clickCanvas(page, 292, 724);
+      await sleep(150);
+      expect((await getState(page)).showVersionHistoryModal).toBeFalsy();
+      await clickCanvas(page, 195, 580);
+      await waitForScreen(page, 'MainMenu');
+
+      // Open Settings on Mobile ("Cài đặt" ~(195, 338))
+      await clickCanvas(page, 195, 338);
+      await waitForScreen(page, 'Settings');
+      await sleep(200);
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, '29-mobile-settings.png') });
+
+      // Back to MainMenu -> ModeSelect -> MultiMenu -> Create Room Lobby on Mobile
+      await clickCanvas(page, 90, 760); // "Quay lại" at card bottom left (738..782)
+      await waitForScreen(page, 'MainMenu');
+      await clickCanvas(page, 195, 266); // "Bắt đầu"
+      await waitForScreen(page, 'ModeSelect');
+      await clickCanvas(page, 195, 415); // "2 người"
+      await waitForScreen(page, 'MultiMenu');
+      await clickCanvas(page, 195, 345); // "Tạo phòng"
+      await waitForScreen(page, 'MultiLobby');
+      await sleep(250);
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, '30-mobile-lobby.png') });
+
+      // --- 2. Portrait Tablet (768x1024) ---
+      await page.setViewportSize({ width: 768, height: 1024 });
+      await page.evaluate(() => window.resizeGameWindow(768, 1024));
+      await sleep(300);
+      const tabSt = await getState(page);
+      expect(tabSt.windowW).toBe(768);
+      expect(tabSt.windowH).toBe(1024);
+      expect(tabSt.deviceClass).toBe('tablet');
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, '31-tablet-lobby.png') });
     } finally {
       proc.kill();
     }

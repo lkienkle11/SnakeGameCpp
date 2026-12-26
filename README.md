@@ -1,4 +1,4 @@
-# Snake Arena (`v2.1.0`)
+# Snake Arena (`v2.2.0`)
 
 Modern cross-platform 2D Snake game written in **C++17** with **SFML 3.1.0**, created by **Lê Kiên** (`https://github.com/lkienkle11/SnakeGameCpp`).
 
@@ -43,19 +43,19 @@ Features smooth 30/60 FPS rendering, Vietnamese & English localization (`vi` def
 
 ---
 
-## Download & Run Prebuilt Releases (`v2.1.0`)
+## Download & Run Prebuilt Releases (`v2.2.0`)
 
 Prebuilt binaries and installers for all three platforms are published automatically on [GitHub Releases](https://github.com/lkienkle11/SnakeGameCpp/releases/latest).
 
 ### Windows (Windows 7 SP1 / 10 / 11 — x64)
-1. **Installer (Recommended)**: Download **`SnakeArena-2.1.0-win64-setup.exe`** and run the Setup Wizard (creates Start Menu & optional Desktop shortcuts, configures Windows Firewall UDP rules for LAN P2P when installed as administrator, and provides an uninstaller).
-2. **Portable**: Alternatively, download **`SnakeArena-2.1.0-win64-portable.zip`**, extract into any folder, and run `SnakeGame.exe` (keep `assets/` next to `SnakeGame.exe`).
+1. **Installer (Recommended)**: Download **`SnakeArena-2.2.0-win64-setup.exe`** and run the Setup Wizard (creates Start Menu & optional Desktop shortcuts, configures Windows Firewall UDP rules for LAN P2P when installed as administrator, and provides an uninstaller).
+2. **Portable**: Alternatively, download **`SnakeArena-2.2.0-win64-portable.zip`**, extract into any folder, and run `SnakeGame.exe` (keep `assets/` next to `SnakeGame.exe`).
 3. **Firewall / LAN P2P**: Allow `SnakeGame.exe` on **Private/Public networks** if Windows Defender Firewall prompts so UDP LAN discovery (`54000+` & multicast `239.255.77.88`) works across devices.
 4. **Saved Data**: Stored alongside the executable (or `--data-dir <path>`) in `setting.json`, `scores_1p.json`, and `online_history.json`.
 
 ### macOS (Intel & Apple Silicon via Rosetta 2)
-1. **Installer Wizard (`.pkg`)**: Download **`SnakeArena-2.1.0-macos-x86_64.pkg`** and double-click to install **Snake Arena.app** directly into `/Applications`.
-2. **Disk Image (`.dmg`)**: Alternatively, download **`SnakeArena-2.1.0-macos-x86_64.dmg`**, open it, and drag **Snake Arena.app** onto the **Applications** shortcut inside the window.
+1. **Installer Wizard (`.pkg`)**: Download **`SnakeArena-2.2.0-macos-x86_64.pkg`** and double-click to install **Snake Arena.app** directly into `/Applications`.
+2. **Disk Image (`.dmg`)**: Alternatively, download **`SnakeArena-2.2.0-macos-x86_64.dmg`**, open it, and drag **Snake Arena.app** onto the **Applications** shortcut inside the window.
 3. **First Launch (Unsigned Open-Source Build)**: If macOS Gatekeeper warns that the app is from an unidentified developer:
    - Right-click **Snake Arena.app** → **Open** (or **System Settings → Privacy & Security → Open Anyway**), **or** run in Terminal:
      ```bash
@@ -64,11 +64,11 @@ Prebuilt binaries and installers for all three platforms are published automatic
 4. **Saved Data**: Automatically stored in `~/Library/Application Support/SnakeArena/` (`setting.json`, `scores_1p.json`, `online_history.json`).
 
 ### Linux (Ubuntu 20.04+ / Debian — `amd64` `.deb`)
-1. Download **`SnakeArena-2.1.0-linux-amd64.deb`**.
+1. Download **`SnakeArena-2.2.0-linux-amd64.deb`**.
 2. Install via `apt` (automatically resolves runtime X11/GL/ALSA/udev libraries):
    ```bash
    sudo apt update
-   sudo apt install ./SnakeArena-2.1.0-linux-amd64.deb
+   sudo apt install ./SnakeArena-2.2.0-linux-amd64.deb
    ```
 3. Launch **Snake Arena** from your desktop application menu or run `snake-arena` in a terminal.
 4. **Firewall / LAN P2P**: If `ufw` is active, allow local UDP traffic between peers (e.g., `sudo ufw allow proto udp from 192.168.0.0/16`).
@@ -141,6 +141,7 @@ bash packaging/build_linux_deb.sh
 ---
 
 ## Version History
+- **`v2.2.0`** (`2026-12-26`): Upgraded all UI screens, modals, settings tabs, 2P lobby/settings, and gameplay HUD with full responsive breakpoints for **Mobile (`< 600px`)**, **Tablet (`600–959px`)**, and **Desktop (`>= 960px`)**, and fixed Version History title/date overlap via bold-aware multi-line header wrapping.
 - **`v2.1.0`** (`2026-12-26`): Added direct in-app auto-updater (downloads release installer/package, replaces the old app, and relaunches safely), automatic schema data migration preserving user data (`setting.json`, `scores_1p.json`, `online_history.json`, `session_1p.json`), Markdown-free Update modal notes preview, and 2P LAN P2P version mismatch guard.
 - **`v2.0.0`** (`2026-12-26`): Added duplicate control-key prevention with red warning triangle badges, Pause shortcut & button for 1P/2P (with 10–180s confirmation wait in 2P), pre-game/post-pause/post-restore countdown Delay (`3/5/10/15s`), System tab for 1P unexpected-exit session restore, 2P disconnect reconnect wait (`60–600s`), left-aligned vertical scrollable 2P lobby info card, unique `roomUid` LAN collision disambiguation, and international Unicode decimal digit input validation.
 - **`v1.3.0`** (`2026-12-25`): Fixed cross-OS update checking (`"body": null` JSON handling + `/releases/latest` redirect & git tag fallbacks), ensured automatic Update Available dialog shows immediately upon entering the game across menu screens, and added full GitHub Actions CI test pipeline (`ci.yml`: unit tests, 2-process P2P tests, Playwright E2E, `.deb` verification).

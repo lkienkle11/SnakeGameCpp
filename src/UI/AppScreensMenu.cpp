@@ -1,6 +1,7 @@
 #include "UI/App.hpp"
 #include "Core/I18n.hpp"
 #include "Core/Utf8Utils.hpp"
+#include "UI/ResponsiveLayout.hpp"
 #include "UI/Theme.hpp"
 #include <SFML/Graphics/RectangleShape.hpp>
 #include <SFML/Graphics/Sprite.hpp>
@@ -20,10 +21,6 @@ namespace snake::ui {
 
 namespace {
 
-sf::FloatRect centeredPanelRect(float w, float h, float topY = 126.0f) {
-    return {{(theme::kWindowW - w) * 0.5f, topY}, {w, h}};
-}
-
 void openUrlCrossPlatform(const char* url) {
 #ifdef _WIN32
     ShellExecuteA(nullptr, "open", url, nullptr, nullptr, SW_SHOWNORMAL);
@@ -39,20 +36,44 @@ void openUrlCrossPlatform(const char* url) {
 std::vector<std::string> wrapTextLines(const TextRenderer& trnd,
                                        const std::string& text,
                                        unsigned int fontSize,
-                                       float maxWidth) {
+                                       float maxWidth,
+                                       bool bold = false) {
     std::vector<std::string> lines;
     std::istringstream iss(text);
     std::string word;
     std::string cur;
+    auto pushBrokenWord = [&](const std::string& w) {
+        std::vector<char32_t> cps;
+        if (!decodeUtf8(w, cps) || cps.empty()) {
+            lines.push_back(w);
+            return;
+        }
+        std::string chunk;
+        for (char32_t cp : cps) {
+            std::string ch = encodeUtf8Codepoint(cp);
+            if (!chunk.empty() && trnd.measureWidth(chunk + ch, fontSize, bold) > maxWidth) {
+                lines.push_back(std::move(chunk));
+                chunk = ch;
+            } else {
+                chunk += ch;
+            }
+        }
+        if (!chunk.empty()) cur = std::move(chunk);
+    };
     while (iss >> word) {
         std::string cand = cur.empty() ? word : (cur + " " + word);
-        if (trnd.measureWidth(cand, fontSize, false) <= maxWidth) {
+        if (trnd.measureWidth(cand, fontSize, bold) <= maxWidth) {
             cur = std::move(cand);
         } else {
             if (!cur.empty()) {
                 lines.push_back(std::move(cur));
+                cur.clear();
             }
-            cur = std::move(word);
+            if (trnd.measureWidth(word, fontSize, bold) <= maxWidth) {
+                cur = std::move(word);
+            } else {
+                pushBrokenWord(word);
+            }
         }
     }
     if (!cur.empty()) lines.push_back(std::move(cur));
@@ -60,15 +81,21 @@ std::vector<std::string> wrapTextLines(const TextRenderer& trnd,
     return lines;
 }
 
+sf::FloatRect fullDimRect(const UiViewportMetrics& m) {
+    return {{-200.0f, -200.0f}, {m.viewW + 400.0f, m.viewH + 400.0f}};
+}
+
 } // namespace
 
 void App::renderMainMenu(sf::RenderTarget& target, float dt) {
-    sf::FloatRect card = centeredPanelRect(440.0f, 360.0f, 150.0f);
+    UiViewportMetrics m = uiMetrics();
+    sf::FloatRect card = responsivePanelRect(m, 440.0f, 360.0f, 150.0f);
     drawRoundedRect(target, card, 18.0f, theme::BgSurface, theme::BorderSubtle, 1.3f);
 
-    float bx = card.position.x + 28.0f;
-    float bw = card.size.x - 56.0f;
-    float by = card.position.y + 32.0f;
+    float pad = m.isMobile() ? 18.0f : 28.0f;
+    float bx = card.position.x + pad;
+    float bw = card.size.x - pad * 2.0f;
+    float by = card.position.y + (m.isMobile() ? 22.0f : 32.0f);
 
     if (drawButton(target, text_, {{bx, by}, {bw, 56.0f}}, tr("menu.start"),
                    {ButtonStyle::Variant::Primary, IconType::Play, false, 18},
@@ -112,35 +139,44 @@ void App::renderMainMenu(sf::RenderTarget& target, float dt) {
 
     if (validateIngameName(settings_.ingameName).valid) {
         std::string greeting = trFmt("menu.player_greeting", {settings_.ingameName});
-        text_.draw(target, greeting, {theme::kWindowW * 0.5f, card.position.y + card.size.y + 18.0f},
+        text_.draw(target, text_.ellipsize(greeting, 14, m.viewW - 32.0f, false),
+                   {m.viewW * 0.5f, card.position.y + card.size.y + 18.0f},
                    14, theme::TextSecondary, false, TextAlign::Center);
     }
 }
 
 void App::renderAbout(sf::RenderTarget& target, float dt) {
-    sf::FloatRect card = centeredPanelRect(640.0f, 386.0f, 148.0f);
+    UiViewportMetrics m = uiMetrics();
+    float targetH = m.isMobile() ? 436.0f : (m.isTablet() ? 410.0f : 386.0f);
+    sf::FloatRect card = responsivePanelRect(m, 640.0f, targetH, 148.0f);
     drawRoundedRect(target, card, 18.0f, theme::BgSurface, theme::BorderSubtle, 1.3f);
 
-    float x = card.position.x + 30.0f;
-    float y = card.position.y + 26.0f;
-    float innerW = card.size.x - 60.0f;
-    text_.draw(target, tr("about.title"), {x, y}, 22, theme::TextPrimary, true);
+    float pad = m.isMobile() ? 18.0f : 30.0f;
+    float x = card.position.x + pad;
+    float y = card.position.y + 24.0f;
+    float innerW = card.size.x - pad * 2.0f;
+    text_.draw(target, tr("about.title"), {x, y}, m.isMobile() ? 19 : 22, theme::TextPrimary, true);
 
     auto drawInfoRow = [&](float ry, const std::string& k, const std::string& v, sf::Color valCol) {
         sf::FloatRect row{{x, ry}, {innerW, 44.0f}};
         drawRoundedRect(target, row, 10.0f, theme::BgInput, theme::BorderSubtle, 1.0f);
+        float kw = text_.measureWidth(k, 14, false);
         text_.draw(target, k, {row.position.x + 14.0f, ry + 11.0f}, 14, theme::TextSecondary, false);
-        text_.draw(target, v, {row.position.x + row.size.x - 14.0f, ry + 11.0f}, 15, valCol, true, TextAlign::Right);
+        float valMaxW = std::max(80.0f, innerW - kw - 40.0f);
+        text_.draw(target, text_.ellipsize(v, 15, valMaxW, true),
+                   {row.position.x + row.size.x - 14.0f, ry + 11.0f}, 15, valCol, true, TextAlign::Right);
     };
 
-    drawInfoRow(y + 48.0f, tr("about.version"), std::string("v") + kAppVersion, theme::EmeraldBright);
-    drawInfoRow(y + 102.0f, tr("about.author"), kAppAuthor, theme::TextPrimary);
+    drawInfoRow(y + 46.0f, tr("about.version"), std::string("v") + kAppVersion, theme::EmeraldBright);
+    drawInfoRow(y + 98.0f, tr("about.author"), kAppAuthor, theme::TextPrimary);
 
-    sf::FloatRect ghRow{{x, y + 156.0f}, {innerW, 44.0f}};
+    sf::FloatRect ghRow{{x, y + 150.0f}, {innerW, 44.0f}};
     bool ghHov = ghRow.contains(mousePos_);
     drawRoundedRect(target, ghRow, 10.0f, theme::BgInput, ghHov ? theme::Sky : theme::BorderSubtle, 1.2f);
+    float ghKw = text_.measureWidth(tr("about.github"), 14, false);
     text_.draw(target, tr("about.github"), {ghRow.position.x + 14.0f, ghRow.position.y + 11.0f}, 14, theme::TextSecondary, false);
-    text_.draw(target, kGithubProfileUrl, {ghRow.position.x + ghRow.size.x - 14.0f, ghRow.position.y + 11.0f},
+    text_.draw(target, text_.ellipsize(kGithubProfileUrl, 14, std::max(90.0f, innerW - ghKw - 38.0f), true),
+               {ghRow.position.x + ghRow.size.x - 14.0f, ghRow.position.y + 11.0f},
                14, theme::Sky, true, TextAlign::Right);
     if (ghHov && mousePressedEdge_) {
         sf::Clipboard::setString(kGithubProfileUrl);
@@ -150,58 +186,118 @@ void App::renderAbout(sf::RenderTarget& target, float dt) {
     }
 
     auto upd = updateChecker_.snapshot();
-    float btnY = card.position.y + card.size.y - 74.0f;
-
-    if (drawButton(target, text_, {{x, btnY}, {122.0f, 46.0f}}, tr("common.back"),
-                   {ButtonStyle::Variant::Secondary, IconType::Back, false, 14},
-                   nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
-        sound_.playClick();
-        switchScreen(Screen::MainMenu);
-    }
-
-    if (drawButton(target, text_, {{x + 134.0f, btnY}, {204.0f, 46.0f}}, tr("about.version_history"),
-                   {ButtonStyle::Variant::Secondary, IconType::Info, false, 14},
-                   nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
-        sound_.playClick();
-        versionHistoryScrollY_ = 0.0f;
-        showVersionHistoryModal_ = true;
-    }
-
     std::string updLabel = upd.updateAvailable
                                ? tr("about.update_available_btn")
                                : (upd.checking ? tr("about.checking") : tr("about.check_update"));
     ButtonStyle::Variant updVar = upd.updateAvailable ? ButtonStyle::Variant::Primary : ButtonStyle::Variant::Secondary;
     IconType updIcon = upd.updateAvailable ? IconType::Zap : IconType::Check;
 
-    if (drawButton(target, text_, {{x + 350.0f, btnY}, {innerW - 350.0f, 46.0f}}, updLabel,
-                   {updVar, updIcon, false, 14},
-                   nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt, !upd.checking)) {
-        sound_.playClick();
-        if (upd.updateAvailable) {
-            showUpdateModal_ = true;
-        } else {
-            manualCheckPendingToast_ = true;
-            updateChecker_.startCheckAsync(opts_.updateUrl);
+    if (m.isDesktop() && innerW >= 540.0f) {
+        float btnY = card.position.y + card.size.y - 74.0f;
+        if (drawButton(target, text_, {{x, btnY}, {122.0f, 46.0f}}, tr("common.back"),
+                       {ButtonStyle::Variant::Secondary, IconType::Back, false, 14},
+                       nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
+            sound_.playClick();
+            switchScreen(Screen::MainMenu);
+        }
+        if (drawButton(target, text_, {{x + 134.0f, btnY}, {204.0f, 46.0f}}, tr("about.version_history"),
+                       {ButtonStyle::Variant::Secondary, IconType::Info, false, 14},
+                       nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
+            sound_.playClick();
+            versionHistoryScrollY_ = 0.0f;
+            showVersionHistoryModal_ = true;
+        }
+        if (drawButton(target, text_, {{x + 350.0f, btnY}, {innerW - 350.0f, 46.0f}}, updLabel,
+                       {updVar, updIcon, false, 14},
+                       nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt, !upd.checking)) {
+            sound_.playClick();
+            if (upd.updateAvailable) {
+                showUpdateModal_ = true;
+            } else {
+                manualCheckPendingToast_ = true;
+                updateChecker_.startCheckAsync(opts_.updateUrl);
+            }
+        }
+    } else if (innerW >= 420.0f) {
+        float row1Y = card.position.y + card.size.y - 122.0f;
+        float halfW = (innerW - 12.0f) * 0.5f;
+        if (drawButton(target, text_, {{x, row1Y}, {halfW, 44.0f}}, tr("about.version_history"),
+                       {ButtonStyle::Variant::Secondary, IconType::Info, false, 14},
+                       nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
+            sound_.playClick();
+            versionHistoryScrollY_ = 0.0f;
+            showVersionHistoryModal_ = true;
+        }
+        if (drawButton(target, text_, {{x + halfW + 12.0f, row1Y}, {halfW, 44.0f}}, updLabel,
+                       {updVar, updIcon, false, 14},
+                       nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt, !upd.checking)) {
+            sound_.playClick();
+            if (upd.updateAvailable) {
+                showUpdateModal_ = true;
+            } else {
+                manualCheckPendingToast_ = true;
+                updateChecker_.startCheckAsync(opts_.updateUrl);
+            }
+        }
+        if (drawButton(target, text_, {{x, row1Y + 54.0f}, {160.0f, 44.0f}}, tr("common.back"),
+                       {ButtonStyle::Variant::Secondary, IconType::Back, false, 14},
+                       nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
+            sound_.playClick();
+            switchScreen(Screen::MainMenu);
+        }
+    } else {
+        float row1Y = card.position.y + card.size.y - 166.0f;
+        if (drawButton(target, text_, {{x, row1Y}, {innerW, 42.0f}}, updLabel,
+                       {updVar, updIcon, false, 14},
+                       nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt, !upd.checking)) {
+            sound_.playClick();
+            if (upd.updateAvailable) {
+                showUpdateModal_ = true;
+            } else {
+                manualCheckPendingToast_ = true;
+                updateChecker_.startCheckAsync(opts_.updateUrl);
+            }
+        }
+        if (drawButton(target, text_, {{x, row1Y + 50.0f}, {innerW, 42.0f}}, tr("about.version_history"),
+                       {ButtonStyle::Variant::Secondary, IconType::Info, false, 14},
+                       nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
+            sound_.playClick();
+            versionHistoryScrollY_ = 0.0f;
+            showVersionHistoryModal_ = true;
+        }
+        if (drawButton(target, text_, {{x, row1Y + 100.0f}, {innerW, 42.0f}}, tr("common.back"),
+                       {ButtonStyle::Variant::Secondary, IconType::Back, false, 14},
+                       nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
+            sound_.playClick();
+            switchScreen(Screen::MainMenu);
         }
     }
 }
 
 void App::renderVersionHistoryModal(sf::RenderTarget& target, float dt) {
-    sf::RectangleShape dim({theme::kWindowW * 1.8f, theme::kWindowH * 1.8f});
-    dim.setPosition({-400.0f, -200.0f});
+    UiViewportMetrics m = uiMetrics();
+    auto dr = fullDimRect(m);
+    sf::RectangleShape dim(dr.size);
+    dim.setPosition(dr.position);
     dim.setFillColor(sf::Color(4, 8, 18, 200));
     target.draw(dim);
 
-    sf::FloatRect modal{{180.0f, 84.0f}, {760.0f, 532.0f}};
+    float targetModalH = m.isDesktop() ? 532.0f : std::min(680.0f, m.viewH - 32.0f);
+    sf::FloatRect modal = responsiveModalRect(m, 760.0f, targetModalH);
     drawRoundedRect(target, modal, 18.0f, theme::BgSurface, theme::Emerald, 1.5f);
 
-    float mx = modal.position.x + 28.0f;
-    float my = modal.position.y + 22.0f;
-    float mw = modal.size.x - 56.0f;
-    text_.draw(target, tr("about.history_title"), {mx, my}, 22, theme::TextPrimary, true);
-    text_.draw(target, tr("about.scroll_hint"), {mx, my + 28.0f}, 12, theme::TextSecondary, false);
+    float pad = m.isMobile() ? 16.0f : 28.0f;
+    float mx = modal.position.x + pad;
+    float my = modal.position.y + 20.0f;
+    float mw = modal.size.x - pad * 2.0f;
+    text_.draw(target, text_.ellipsize(tr("about.history_title"), m.isMobile() ? 19 : 22, mw, true),
+               {mx, my}, m.isMobile() ? 19 : 22, theme::TextPrimary, true);
+    text_.draw(target, text_.ellipsize(tr("about.scroll_hint"), 12, mw, false),
+               {mx, my + 28.0f}, 12, theme::TextSecondary, false);
 
-    sf::FloatRect viewportRect{{mx, my + 54.0f}, {mw, 368.0f}};
+    float vpTop = my + 52.0f;
+    float vpH = std::max(140.0f, modal.position.y + modal.size.y - 72.0f - vpTop);
+    sf::FloatRect viewportRect{{mx, vpTop}, {mw, vpH}};
     drawRoundedRect(target, viewportRect, 12.0f, theme::BgInput, theme::BorderSubtle, 1.1f);
 
     const unsigned int texW = static_cast<unsigned int>(viewportRect.size.x);
@@ -212,23 +308,34 @@ void App::renderVersionHistoryModal(sf::RenderTarget& target, float dt) {
 
     auto entries = loadVersionHistory(opts_.assetsDir, settings_.language);
 
-    // Measure total content height first for scrollbar clamping
+    // Measure total content height first for scrollbar clamping and zero-overlap title/date wrapping
     float totalH = 14.0f;
     struct PreparedEntry {
         const VersionEntry* entry;
         float boxHeight;
+        bool dateBelowTitle = false;
+        std::vector<std::string> wrappedTitle;
         std::vector<std::vector<std::string>> wrappedNotes;
     };
     std::vector<PreparedEntry> prepared;
     prepared.reserve(entries.size());
-    float noteMaxW = viewportRect.size.x - 68.0f;
+    float cardW = std::max(180.0f, viewportRect.size.x - 32.0f);
+    float noteMaxW = std::max(120.0f, cardW - 36.0f);
 
     for (const auto& e : entries) {
         PreparedEntry pe;
         pe.entry = &e;
-        float eh = 50.0f;
+        float dateW = e.date.empty() ? 0.0f : text_.measureWidth(e.date, 12, false);
+        pe.dateBelowTitle = (cardW < 420.0f) && !e.date.empty();
+        float titleMaxW = (!pe.dateBelowTitle && dateW > 0.0f)
+                              ? std::max(120.0f, cardW - 32.0f - dateW - 18.0f)
+                              : std::max(120.0f, cardW - 28.0f);
+        pe.wrappedTitle = wrapTextLines(text_, e.title, 15, titleMaxW, true);
+        float headerH = 12.0f + static_cast<float>(pe.wrappedTitle.size()) * 21.0f + (pe.dateBelowTitle ? 20.0f : 8.0f);
+
+        float eh = headerH;
         for (const auto& n : e.notes) {
-            auto lines = wrapTextLines(text_, "• " + n, 13, noteMaxW);
+            auto lines = wrapTextLines(text_, "• " + n, 13, noteMaxW, false);
             eh += static_cast<float>(lines.size()) * 20.0f + 4.0f;
             pe.wrappedNotes.push_back(std::move(lines));
         }
@@ -248,19 +355,28 @@ void App::renderVersionHistoryModal(sf::RenderTarget& target, float dt) {
     versionListTarget_.clear(theme::BgInput);
     float curY = 14.0f - versionHistoryScrollY_;
     for (const auto& pe : prepared) {
-        float cardW = viewportRect.size.x - 32.0f;
         bool isCur = (pe.entry->version == kAppVersion);
         sf::FloatRect eCard{{12.0f, curY}, {cardW, pe.boxHeight}};
         if (eCard.position.y + eCard.size.y >= 0.0f && eCard.position.y <= viewportRect.size.y) {
             drawRoundedRect(versionListTarget_, eCard, 10.0f, theme::BgSurface,
                             isCur ? theme::Emerald : theme::BorderSubtle, isCur ? 1.3f : 1.0f);
-            text_.draw(versionListTarget_, pe.entry->title, {26.0f, curY + 12.0f}, 15,
-                       isCur ? theme::EmeraldBright : theme::TextPrimary, true);
-            if (!pe.entry->date.empty()) {
-                text_.draw(versionListTarget_, pe.entry->date, {cardW - 4.0f, curY + 14.0f}, 12,
-                           theme::TextMuted, false, TextAlign::Right);
+            float ty = curY + 12.0f;
+            for (const auto& tl : pe.wrappedTitle) {
+                text_.draw(versionListTarget_, tl, {26.0f, ty}, 15,
+                           isCur ? theme::EmeraldBright : theme::TextPrimary, true);
+                ty += 21.0f;
             }
-            float ny = curY + 42.0f;
+            if (!pe.entry->date.empty()) {
+                if (pe.dateBelowTitle) {
+                    text_.draw(versionListTarget_, pe.entry->date, {26.0f, ty}, 12,
+                               theme::TextMuted, false, TextAlign::Left);
+                    ty += 20.0f;
+                } else {
+                    text_.draw(versionListTarget_, pe.entry->date, {cardW - 4.0f, curY + 14.0f}, 12,
+                               theme::TextMuted, false, TextAlign::Right);
+                }
+            }
+            float ny = ty + 8.0f;
             for (const auto& lines : pe.wrappedNotes) {
                 for (const auto& ln : lines) {
                     text_.draw(versionListTarget_, ln, {28.0f, ny}, 13, theme::TextSecondary, false);
@@ -298,21 +414,24 @@ void App::renderVersionHistoryModal(sf::RenderTarget& target, float dt) {
         }
     }
 
-    float footY = modal.position.y + modal.size.y - 62.0f;
-    if (drawButton(target, text_, {{mx, footY}, {84.0f, 40.0f}}, "▲",
+    float footY = modal.position.y + modal.size.y - 58.0f;
+    float arrowW = m.isMobile() ? 58.0f : 84.0f;
+    float arrowGap = m.isMobile() ? 8.0f : 10.0f;
+    float closeW = std::min(140.0f, std::max(84.0f, mw - (arrowW * 2.0f + arrowGap * 2.0f)));
+    if (drawButton(target, text_, {{mx, footY}, {arrowW, 40.0f}}, "▲",
                    {ButtonStyle::Variant::Secondary, IconType::None, true, 14},
                    nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt,
                    versionHistoryScrollY_ > 0.0f)) {
         versionHistoryScrollY_ = std::max(0.0f, versionHistoryScrollY_ - 72.0f);
     }
-    if (drawButton(target, text_, {{mx + 94.0f, footY}, {84.0f, 40.0f}}, "▼",
+    if (drawButton(target, text_, {{mx + arrowW + arrowGap, footY}, {arrowW, 40.0f}}, "▼",
                    {ButtonStyle::Variant::Secondary, IconType::None, true, 14},
                    nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt,
                    versionHistoryScrollY_ < versionHistoryMaxScrollY_)) {
         versionHistoryScrollY_ = std::min(versionHistoryMaxScrollY_, versionHistoryScrollY_ + 72.0f);
     }
 
-    if (drawButton(target, text_, {{mx + mw - 140.0f, footY}, {140.0f, 40.0f}}, tr("common.close"),
+    if (drawButton(target, text_, {{mx + mw - closeW, footY}, {closeW, 40.0f}}, tr("common.close"),
                    {ButtonStyle::Variant::Primary, IconType::Close, false, 14},
                    nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
         sound_.playClick();
@@ -321,29 +440,33 @@ void App::renderVersionHistoryModal(sf::RenderTarget& target, float dt) {
 }
 
 void App::renderUpdateModal(sf::RenderTarget& target, float dt) {
+    UiViewportMetrics m = uiMetrics();
     auto upd = updateChecker_.snapshot();
     auto inst = updateChecker_.installSnapshot();
 
-    sf::RectangleShape dim({theme::kWindowW * 1.8f, theme::kWindowH * 1.8f});
-    dim.setPosition({-400.0f, -200.0f});
+    auto dr = fullDimRect(m);
+    sf::RectangleShape dim(dr.size);
+    dim.setPosition(dr.position);
     dim.setFillColor(sf::Color(4, 8, 18, 200));
     target.draw(dim);
 
-    sf::FloatRect modal{{260.0f, 185.0f}, {600.0f, 330.0f}};
+    sf::FloatRect modal = responsiveModalRect(m, 600.0f, m.isMobile() ? 370.0f : 330.0f);
     sf::Color borderCol = (inst.phase == UpdateInstallPhase::Failed) ? theme::Rose : theme::EmeraldBright;
     drawRoundedRect(target, modal, 18.0f, theme::BgSurface, borderCol, 1.5f);
 
-    float mx = modal.position.x + 28.0f;
-    float my = modal.position.y + 26.0f;
-    float mw = modal.size.x - 56.0f;
+    float pad = m.isMobile() ? 18.0f : 28.0f;
+    float mx = modal.position.x + pad;
+    float my = modal.position.y + 24.0f;
+    float mw = modal.size.x - pad * 2.0f;
 
     drawIcon(target, IconType::Zap, {mx + 14.0f, my + 14.0f}, 24.0f, theme::EmeraldBright);
-    text_.draw(target, tr("update.dialog_title"), {mx + 34.0f, my}, 22, theme::TextPrimary, true);
+    text_.draw(target, text_.ellipsize(tr("update.dialog_title"), m.isMobile() ? 18 : 22, mw - 38.0f, true),
+               {mx + 34.0f, my}, m.isMobile() ? 18 : 22, theme::TextPrimary, true);
 
     std::string latestVer = upd.latestVersion.empty() ? "latest" : upd.latestVersion;
     std::string body = trFmt("update.dialog_body", {latestVer, std::string("v") + kAppVersion});
     auto bodyLines = wrapTextLines(text_, body, 15, mw);
-    float ly = my + 48.0f;
+    float ly = my + 46.0f;
     for (const auto& ln : bodyLines) {
         text_.draw(target, ln, {mx, ly}, 15, theme::TextPrimary, false);
         ly += 24.0f;
@@ -357,7 +480,7 @@ void App::renderUpdateModal(sf::RenderTarget& target, float dt) {
         std::string statusMsg = (inst.phase == UpdateInstallPhase::Downloading)
                                     ? trFmt("update.downloading", {latestVer})
                                     : tr("update.installing");
-        text_.draw(target, statusMsg, {mx, ly + 12.0f}, 14, theme::Sky, true);
+        text_.draw(target, text_.ellipsize(statusMsg, 14, mw, true), {mx, ly + 12.0f}, 14, theme::Sky, true);
 
         float barY = ly + 42.0f;
         sf::FloatRect track{{mx, barY}, {mw, 14.0f}};
@@ -386,7 +509,9 @@ void App::renderUpdateModal(sf::RenderTarget& target, float dt) {
         } else {
             pctTxt = "100%";
         }
-        text_.draw(target, inst.assetName, {mx, barY + 22.0f}, 12, theme::TextSecondary, false);
+        float pctW = text_.measureWidth(pctTxt, 12, true);
+        text_.draw(target, text_.ellipsize(inst.assetName, 12, std::max(80.0f, mw - pctW - 14.0f), false),
+                   {mx, barY + 22.0f}, 12, theme::TextSecondary, false);
         text_.draw(target, pctTxt, {mx + mw, barY + 22.0f}, 12, theme::EmeraldBright, true, TextAlign::Right);
     } else if (inst.phase == UpdateInstallPhase::Failed) {
         std::string errMsg = trFmt("update.failed", {inst.errorMessage});
@@ -405,11 +530,14 @@ void App::renderUpdateModal(sf::RenderTarget& target, float dt) {
             ny += 20.0f;
         }
     } else if (!upd.releaseName.empty()) {
-        text_.draw(target, upd.releaseName, {mx, ly + 10.0f}, 13, theme::TextSecondary, false);
+        text_.draw(target, text_.ellipsize(upd.releaseName, 13, mw, false),
+                   {mx, ly + 10.0f}, 13, theme::TextSecondary, false);
     }
 
-    float footY = modal.position.y + modal.size.y - 68.0f;
-    if (drawButton(target, text_, {{mx, footY}, {180.0f, 44.0f}}, tr("update.later"),
+    float footY = modal.position.y + modal.size.y - 66.0f;
+    float laterW = std::min(180.0f, mw * 0.40f);
+    float actW = std::min(230.0f, mw - laterW - 12.0f);
+    if (drawButton(target, text_, {{mx, footY}, {laterW, 44.0f}}, tr("update.later"),
                    {ButtonStyle::Variant::Secondary, IconType::Close, false, 14},
                    nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt, !inProgress)) {
         sound_.playClick();
@@ -418,7 +546,7 @@ void App::renderUpdateModal(sf::RenderTarget& target, float dt) {
     }
 
     std::string actLabel = (inst.phase == UpdateInstallPhase::Failed) ? tr("update.retry") : tr("update.now");
-    if (drawButton(target, text_, {{mx + mw - 230.0f, footY}, {230.0f, 44.0f}}, actLabel,
+    if (drawButton(target, text_, {{mx + mw - actW, footY}, {actW, 44.0f}}, actLabel,
                    {ButtonStyle::Variant::Primary, IconType::Zap, false, 14},
                    nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt, !inProgress)) {
         sound_.playClick();
@@ -427,30 +555,35 @@ void App::renderUpdateModal(sf::RenderTarget& target, float dt) {
 }
 
 void App::renderDupKeysModal(sf::RenderTarget& target, float dt) {
-    sf::RectangleShape dim({theme::kWindowW * 1.8f, theme::kWindowH * 1.8f});
-    dim.setPosition({-400.0f, -200.0f});
+    UiViewportMetrics m = uiMetrics();
+    auto dr = fullDimRect(m);
+    sf::RectangleShape dim(dr.size);
+    dim.setPosition(dr.position);
     dim.setFillColor(sf::Color(4, 8, 18, 205));
     target.draw(dim);
 
-    sf::FloatRect modal{{270.0f, 200.0f}, {580.0f, 250.0f}};
+    sf::FloatRect modal = responsiveModalRect(m, 580.0f, m.isMobile() ? 275.0f : 250.0f);
     drawRoundedRect(target, modal, 18.0f, theme::BgSurface, theme::Rose, 1.6f);
 
-    float mx = modal.position.x + 28.0f;
-    float my = modal.position.y + 26.0f;
-    float mw = modal.size.x - 56.0f;
+    float pad = m.isMobile() ? 18.0f : 28.0f;
+    float mx = modal.position.x + pad;
+    float my = modal.position.y + 24.0f;
+    float mw = modal.size.x - pad * 2.0f;
 
     drawIcon(target, IconType::WarningTriangle, {mx + 14.0f, my + 14.0f}, 24.0f, theme::Rose);
-    text_.draw(target, tr("settings.dup_dialog_title"), {mx + 36.0f, my}, 21, theme::RoseSoft, true);
+    text_.draw(target, text_.ellipsize(tr("settings.dup_dialog_title"), m.isMobile() ? 18 : 21, mw - 40.0f, true),
+               {mx + 36.0f, my}, m.isMobile() ? 18 : 21, theme::RoseSoft, true);
 
     auto lines = wrapTextLines(text_, tr("settings.dup_dialog_body"), 15, mw);
-    float ly = my + 52.0f;
+    float ly = my + 50.0f;
     for (const auto& ln : lines) {
         text_.draw(target, ln, {mx, ly}, 15, theme::TextPrimary, false);
         ly += 24.0f;
     }
 
-    float footY = modal.position.y + modal.size.y - 66.0f;
-    if (drawButton(target, text_, {{mx + (mw - 180.0f) * 0.5f, footY}, {180.0f, 44.0f}}, tr("common.ok"),
+    float footY = modal.position.y + modal.size.y - 64.0f;
+    float okW = std::min(180.0f, mw);
+    if (drawButton(target, text_, {{mx + (mw - okW) * 0.5f, footY}, {okW, 44.0f}}, tr("common.ok"),
                    {ButtonStyle::Variant::Primary, IconType::Check, true, 15},
                    nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
         sound_.playClick();
@@ -464,38 +597,43 @@ void App::renderDupKeysModal(sf::RenderTarget& target, float dt) {
 }
 
 void App::renderRestore1PModal(sf::RenderTarget& target, float dt) {
-    sf::RectangleShape dim({theme::kWindowW * 1.8f, theme::kWindowH * 1.8f});
-    dim.setPosition({-400.0f, -200.0f});
+    UiViewportMetrics m = uiMetrics();
+    auto dr = fullDimRect(m);
+    sf::RectangleShape dim(dr.size);
+    dim.setPosition(dr.position);
     dim.setFillColor(sf::Color(4, 8, 18, 205));
     target.draw(dim);
 
-    sf::FloatRect modal{{240.0f, 200.0f}, {640.0f, 250.0f}};
+    sf::FloatRect modal = responsiveModalRect(m, 640.0f, m.isMobile() ? 275.0f : 250.0f);
     drawRoundedRect(target, modal, 18.0f, theme::BgSurface, theme::Emerald, 1.6f);
 
-    float mx = modal.position.x + 28.0f;
-    float my = modal.position.y + 26.0f;
-    float mw = modal.size.x - 56.0f;
+    float pad = m.isMobile() ? 18.0f : 28.0f;
+    float mx = modal.position.x + pad;
+    float my = modal.position.y + 24.0f;
+    float mw = modal.size.x - pad * 2.0f;
 
     drawIcon(target, IconType::Info, {mx + 14.0f, my + 14.0f}, 24.0f, theme::EmeraldBright);
-    text_.draw(target, tr("restore.title"), {mx + 36.0f, my}, 21, theme::TextPrimary, true);
+    text_.draw(target, text_.ellipsize(tr("restore.title"), m.isMobile() ? 18 : 21, mw - 40.0f, true),
+               {mx + 36.0f, my}, m.isMobile() ? 18 : 21, theme::TextPrimary, true);
 
     std::string body = trFmt("restore.body", {pendingRestore1P_.savedAtIso.empty() ? "?" : pendingRestore1P_.savedAtIso});
     auto lines = wrapTextLines(text_, body, 15, mw);
-    float ly = my + 54.0f;
+    float ly = my + 52.0f;
     for (const auto& ln : lines) {
         text_.draw(target, ln, {mx, ly}, 15, theme::TextPrimary, false);
         ly += 24.0f;
     }
 
-    float footY = modal.position.y + modal.size.y - 68.0f;
-    if (drawButton(target, text_, {{mx, footY}, {200.0f, 44.0f}}, tr("common.no"),
+    float footY = modal.position.y + modal.size.y - 64.0f;
+    float btnW = std::min(200.0f, (mw - 12.0f) * 0.5f);
+    if (drawButton(target, text_, {{mx, footY}, {btnW, 44.0f}}, tr("common.no"),
                    {ButtonStyle::Variant::Secondary, IconType::Close, true, 15},
                    nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
         sound_.playClick();
         SessionStore::clear1P(opts_.dataDir + "/session_1p.json");
         showRestore1PModal_ = false;
     }
-    if (drawButton(target, text_, {{mx + mw - 200.0f, footY}, {200.0f, 44.0f}}, tr("common.yes"),
+    if (drawButton(target, text_, {{mx + mw - btnW, footY}, {btnW, 44.0f}}, tr("common.yes"),
                    {ButtonStyle::Variant::Primary, IconType::Check, true, 15},
                    nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
         sound_.playClick();
@@ -506,27 +644,40 @@ void App::renderRestore1PModal(sf::RenderTarget& target, float dt) {
 
 void App::renderReconnectingStartupModal(sf::RenderTarget& target, float dt) {
     (void)dt;
-    sf::RectangleShape dim({theme::kWindowW * 1.8f, theme::kWindowH * 1.8f});
-    dim.setPosition({-400.0f, -200.0f});
+    UiViewportMetrics m = uiMetrics();
+    auto dr = fullDimRect(m);
+    sf::RectangleShape dim(dr.size);
+    dim.setPosition(dr.position);
     dim.setFillColor(sf::Color(4, 8, 18, 210));
     target.draw(dim);
 
-    sf::FloatRect modal{{280.0f, 240.0f}, {560.0f, 170.0f}};
+    sf::FloatRect modal = responsiveModalRect(m, 560.0f, 170.0f);
     drawRoundedRect(target, modal, 18.0f, theme::BgSurface, theme::Sky, 1.6f);
     std::string msg = trFmt("p2p.reconnecting_startup", {pendingReconnect2P_.roomCode});
-    text_.draw(target, msg, {modal.position.x + modal.size.x * 0.5f, modal.position.y + 68.0f},
-               17, theme::Sky, true, TextAlign::Center);
+    auto lines = wrapTextLines(text_, msg, 16, modal.size.x - 40.0f, true);
+    float ly = modal.position.y + (modal.size.y - static_cast<float>(lines.size()) * 24.0f) * 0.5f;
+    for (const auto& ln : lines) {
+        text_.draw(target, ln, {modal.position.x + modal.size.x * 0.5f, ly},
+                   16, theme::Sky, true, TextAlign::Center);
+        ly += 24.0f;
+    }
 }
 
 void App::renderSettings(sf::RenderTarget& target, float dt) {
-    sf::FloatRect card = centeredPanelRect(960.0f, 520.0f, 130.0f);
+    UiViewportMetrics m = uiMetrics();
+    float targetH = m.isMobile() ? std::min(700.0f, m.viewH - m.logoReservedBottom() - m.outerMargin())
+                                 : (m.isTablet() ? std::min(620.0f, m.viewH - m.logoReservedBottom() - m.outerMargin()) : 520.0f);
+    targetH = std::max(460.0f, targetH);
+    sf::FloatRect card = responsivePanelRect(m, 960.0f, targetH, 130.0f);
     drawRoundedRect(target, card, 18.0f, theme::BgSurface, theme::BorderSubtle, 1.3f);
 
-    float x = card.position.x + 28.0f;
-    float y = card.position.y + 22.0f;
-    float innerW = card.size.x - 56.0f;
+    float pad = m.isMobile() ? 16.0f : 28.0f;
+    float x = card.position.x + pad;
+    float y = card.position.y + (m.isMobile() ? 16.0f : 22.0f);
+    float innerW = card.size.x - pad * 2.0f;
 
-    text_.draw(target, tr("settings.title"), {x, y}, 22, theme::TextPrimary, true);
+    text_.draw(target, text_.ellipsize(tr("settings.title"), m.isMobile() ? 19 : 22, innerW, true),
+               {x, y}, m.isMobile() ? 19 : 22, theme::TextPrimary, true);
 
     bool hasDupKeys = settings_.hasDuplicateControls();
     const std::string tabLabels[5] = {
@@ -534,31 +685,59 @@ void App::renderSettings(sf::RenderTarget& target, float dt) {
         tr("settings.tab.colors"), tr("settings.tab.controls"), tr("settings.tab.system")};
     const IconType tabIcons[5] = {
         IconType::Volume, IconType::Grid, IconType::Palette, IconType::Keyboard, IconType::System};
-    float tabW = (innerW - 24.0f) / 5.0f;
-    for (int t = 0; t < 5; ++t) {
-        sf::FloatRect trRect{{x + t * (tabW + 6.0f), y + 40.0f}, {tabW, 42.0f}};
-        ButtonStyle::Variant var = (settingsTab_ == t) ? ButtonStyle::Variant::Primary : ButtonStyle::Variant::Ghost;
-        bool warn = (t == 3 && hasDupKeys);
-        if (drawButton(target, text_, trRect, tabLabels[t], {var, tabIcons[t], false, 13, warn},
-                       nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
-            sound_.playClick();
-            settingsTab_ = t;
-            fpsDrop_.open = scorePosDrop_.open = foodShapeDrop_.open = langDrop_.open = restore1PDrop_.open = false;
-            for (auto& d : colorDrops_) d.open = false;
+
+    float tabsTop = y + (m.isMobile() ? 32.0f : 40.0f);
+    float cy = tabsTop + 62.0f;
+    bool twoRowTabs = (innerW < 620.0f);
+    if (!twoRowTabs) {
+        float tabW = (innerW - 24.0f) / 5.0f;
+        unsigned int tabFont = (innerW < 760.0f) ? 11 : 13;
+        for (int t = 0; t < 5; ++t) {
+            sf::FloatRect trRect{{x + t * (tabW + 6.0f), tabsTop}, {tabW, 42.0f}};
+            ButtonStyle::Variant var = (settingsTab_ == t) ? ButtonStyle::Variant::Primary : ButtonStyle::Variant::Ghost;
+            bool warn = (t == 3 && hasDupKeys);
+            if (drawButton(target, text_, trRect, tabLabels[t], {var, tabIcons[t], false, tabFont, warn},
+                           nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
+                sound_.playClick();
+                settingsTab_ = t;
+                fpsDrop_.open = scorePosDrop_.open = foodShapeDrop_.open = langDrop_.open = restore1PDrop_.open = false;
+                for (auto& d : colorDrops_) d.open = false;
+            }
         }
+    } else {
+        // 3 tabs on row 1, 2 tabs on row 2 for Mobile / narrow Portrait
+        float tabW1 = (innerW - 12.0f) / 3.0f;
+        float tabW2 = (innerW - 6.0f) * 0.5f;
+        for (int t = 0; t < 5; ++t) {
+            int row = (t < 3) ? 0 : 1;
+            int col = (t < 3) ? t : (t - 3);
+            float tw = (row == 0) ? tabW1 : tabW2;
+            sf::FloatRect trRect{{x + col * (tw + 6.0f), tabsTop + row * 40.0f}, {tw, 34.0f}};
+            ButtonStyle::Variant var = (settingsTab_ == t) ? ButtonStyle::Variant::Primary : ButtonStyle::Variant::Ghost;
+            bool warn = (t == 3 && hasDupKeys);
+            bool compactTab = (tw < 130.0f);
+            if (drawButton(target, text_, trRect, tabLabels[t],
+                           {var, compactTab ? IconType::None : tabIcons[t], compactTab, 11, warn},
+                           nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
+                sound_.playClick();
+                settingsTab_ = t;
+                fpsDrop_.open = scorePosDrop_.open = foodShapeDrop_.open = langDrop_.open = restore1PDrop_.open = false;
+                for (auto& d : colorDrops_) d.open = false;
+            }
+        }
+        cy = tabsTop + 88.0f;
     }
 
-    float cy = y + 102.0f;
-
     if (settingsTab_ == 0) {
-        text_.draw(target, tr("settings.name_hint"), {x, cy}, 14, theme::TextSecondary, false);
+        text_.draw(target, text_.ellipsize(tr("settings.name_hint"), 14, innerW, false),
+                   {x, cy}, 14, theme::TextSecondary, false);
         sf::FloatRect nameRect{{x, cy + 26.0f}, {innerW, 44.0f}};
         drawTextInput(target, text_, nameRect, nameInput_, tr("settings.name_placeholder"),
                       mousePos_, mousePressedEdge_, mouseDown_, dt, !nameError_.empty());
         if (!nameError_.empty()) {
-            text_.draw(target, nameError_, {x, cy + 75.0f}, 13, theme::Rose, false);
+            text_.draw(target, text_.ellipsize(nameError_, 13, innerW, false), {x, cy + 75.0f}, 13, theme::Rose, false);
         } else if (!settings_.ingameName.empty()) {
-            text_.draw(target, trFmt("settings.name_saved", {settings_.ingameName}),
+            text_.draw(target, text_.ellipsize(trFmt("settings.name_saved", {settings_.ingameName}), 13, innerW, false),
                        {x, cy + 75.0f}, 13, theme::EmeraldBright, false);
         }
 
@@ -569,35 +748,28 @@ void App::renderSettings(sf::RenderTarget& target, float dt) {
             {tr("settings.vol.eat"), &settings_.eatVolume, 2},
             {tr("settings.vol.crash"), &settings_.crashVolume, 3},
         };
-        float sy = cy + 114.0f;
-        for (auto& v : vols) {
-            text_.draw(target, v.label, {x, sy + 8.0f}, 15, theme::TextPrimary, false);
-            sf::FloatRect sRect{{x + 300.0f, sy}, {innerW - 300.0f, 36.0f}};
-            if (drawSlider(target, text_, sRect, *v.val, sliderDrag_[v.idx], mousePos_, mousePressedEdge_, mouseDown_)) {
-                saveSettingsNow();
+        float sy = cy + 108.0f;
+        if (innerW >= 540.0f) {
+            float lblW = std::min(300.0f, innerW * 0.42f);
+            for (auto& v : vols) {
+                text_.draw(target, text_.ellipsize(v.label, 15, lblW - 12.0f, false), {x, sy + 8.0f}, 15, theme::TextPrimary, false);
+                sf::FloatRect sRect{{x + lblW, sy}, {innerW - lblW, 36.0f}};
+                if (drawSlider(target, text_, sRect, *v.val, sliderDrag_[v.idx], mousePos_, mousePressedEdge_, mouseDown_)) {
+                    saveSettingsNow();
+                }
+                sy += 52.0f;
             }
-            sy += 52.0f;
+        } else {
+            for (auto& v : vols) {
+                text_.draw(target, text_.ellipsize(v.label, 13, innerW, false), {x, sy}, 13, theme::TextPrimary, false);
+                sf::FloatRect sRect{{x, sy + 20.0f}, {innerW, 30.0f}};
+                if (drawSlider(target, text_, sRect, *v.val, sliderDrag_[v.idx], mousePos_, mousePressedEdge_, mouseDown_)) {
+                    saveSettingsNow();
+                }
+                sy += 58.0f;
+            }
         }
     } else if (settingsTab_ == 1) {
-        sf::FloatRect r1{{x + 380.0f, cy + 8.0f}, {innerW - 380.0f, 40.0f}};
-        sf::FloatRect r2{{x + 380.0f, cy + 72.0f}, {innerW - 380.0f, 40.0f}};
-        sf::FloatRect r3{{x + 380.0f, cy + 136.0f}, {innerW - 380.0f, 40.0f}};
-        sf::FloatRect r4{{x + 380.0f, cy + 200.0f}, {innerW - 380.0f, 40.0f}};
-
-        text_.draw(target, tr("settings.fps"), {x, cy + 17.0f}, 15, theme::TextPrimary, false);
-        drawDropdownHeader(target, text_, r1, settings_.targetFps == 60 ? tr("settings.fps.60") : tr("settings.fps.30"),
-                           fpsDrop_, mousePos_, mousePressedEdge_);
-
-        text_.draw(target, tr("settings.score_pos"), {x, cy + 81.0f}, 15, theme::TextPrimary, false);
-        drawDropdownHeader(target, text_, r2,
-                           settings_.scorePosition == ScorePosition::TopLeft ? tr("settings.score_pos.left") : tr("settings.score_pos.right"),
-                           scorePosDrop_, mousePos_, mousePressedEdge_);
-
-        text_.draw(target, tr("settings.food_shape"), {x, cy + 145.0f}, 15, theme::TextPrimary, false);
-        drawDropdownHeader(target, text_, r3,
-                           settings_.foodShape == FoodShape::Square ? tr("settings.food_shape.square") : tr("settings.food_shape.circle"),
-                           foodShapeDrop_, mousePos_, mousePressedEdge_);
-
         const auto& langs = I18n::instance().availableLanguages();
         std::vector<std::string> langNames;
         int curLangIdx = 0;
@@ -605,7 +777,38 @@ void App::renderSettings(sf::RenderTarget& target, float dt) {
             langNames.push_back(langs[i].displayName);
             if (langs[i].code == settings_.language) curLangIdx = static_cast<int>(i);
         }
-        text_.draw(target, tr("settings.language"), {x, cy + 209.0f}, 15, theme::TextPrimary, false);
+
+        sf::FloatRect r1, r2, r3, r4;
+        if (innerW >= 560.0f) {
+            float splitX = (innerW >= 800.0f) ? 380.0f : innerW * 0.46f;
+            r1 = {{x + splitX, cy + 8.0f}, {innerW - splitX, 40.0f}};
+            r2 = {{x + splitX, cy + 72.0f}, {innerW - splitX, 40.0f}};
+            r3 = {{x + splitX, cy + 136.0f}, {innerW - splitX, 40.0f}};
+            r4 = {{x + splitX, cy + 200.0f}, {innerW - splitX, 40.0f}};
+            float lblMax = splitX - 14.0f;
+            text_.draw(target, text_.ellipsize(tr("settings.fps"), 15, lblMax, false), {x, cy + 17.0f}, 15, theme::TextPrimary, false);
+            text_.draw(target, text_.ellipsize(tr("settings.score_pos"), 15, lblMax, false), {x, cy + 81.0f}, 15, theme::TextPrimary, false);
+            text_.draw(target, text_.ellipsize(tr("settings.food_shape"), 15, lblMax, false), {x, cy + 145.0f}, 15, theme::TextPrimary, false);
+            text_.draw(target, text_.ellipsize(tr("settings.language"), 15, lblMax, false), {x, cy + 209.0f}, 15, theme::TextPrimary, false);
+        } else {
+            text_.draw(target, text_.ellipsize(tr("settings.fps"), 13, innerW, false), {x, cy}, 13, theme::TextPrimary, false);
+            r1 = {{x, cy + 20.0f}, {innerW, 36.0f}};
+            text_.draw(target, text_.ellipsize(tr("settings.score_pos"), 13, innerW, false), {x, cy + 66.0f}, 13, theme::TextPrimary, false);
+            r2 = {{x, cy + 86.0f}, {innerW, 36.0f}};
+            text_.draw(target, text_.ellipsize(tr("settings.food_shape"), 13, innerW, false), {x, cy + 132.0f}, 13, theme::TextPrimary, false);
+            r3 = {{x, cy + 152.0f}, {innerW, 36.0f}};
+            text_.draw(target, text_.ellipsize(tr("settings.language"), 13, innerW, false), {x, cy + 198.0f}, 13, theme::TextPrimary, false);
+            r4 = {{x, cy + 218.0f}, {innerW, 36.0f}};
+        }
+
+        drawDropdownHeader(target, text_, r1, settings_.targetFps == 60 ? tr("settings.fps.60") : tr("settings.fps.30"),
+                           fpsDrop_, mousePos_, mousePressedEdge_);
+        drawDropdownHeader(target, text_, r2,
+                           settings_.scorePosition == ScorePosition::TopLeft ? tr("settings.score_pos.left") : tr("settings.score_pos.right"),
+                           scorePosDrop_, mousePos_, mousePressedEdge_);
+        drawDropdownHeader(target, text_, r3,
+                           settings_.foodShape == FoodShape::Square ? tr("settings.food_shape.square") : tr("settings.food_shape.circle"),
+                           foodShapeDrop_, mousePos_, mousePressedEdge_);
         drawDropdownHeader(target, text_, r4, langNames.empty() ? "Tiếng Việt" : langNames[curLangIdx],
                            langDrop_, mousePos_, mousePressedEdge_);
 
@@ -660,36 +863,79 @@ void App::renderSettings(sf::RenderTarget& target, float dt) {
             &settings_.scoreColor, &settings_.timerColor};
 
         sf::FloatRect dropRects[5];
-        for (int i = 0; i < 5; ++i) {
-            float ry = cy + i * 62.0f;
-            text_.draw(target, rowLabels[i], {x, ry + 10.0f}, 15, theme::TextPrimary, false);
+        if (innerW >= 820.0f) {
+            for (int i = 0; i < 5; ++i) {
+                float ry = cy + i * 62.0f;
+                text_.draw(target, rowLabels[i], {x, ry + 10.0f}, 15, theme::TextPrimary, false);
 
-            float swX = x + 195.0f;
-            for (size_t p = 0; p < presets.size(); ++p) {
-                sf::FloatRect swRect{{swX + p * 28.0f, ry + 8.0f}, {22.0f, 22.0f}};
-                bool sel = (*targets[i] == presets[p].color);
-                drawRoundedRect(target, swRect, 5.0f, toSf(presets[p].color),
-                                sel ? sf::Color::White : theme::BorderSubtle, sel ? 2.2f : 1.0f);
-                if (swRect.contains(mousePos_) && mousePressedEdge_) {
-                    *targets[i] = presets[p].color;
-                    colorHexInputs_[i].setValue(targets[i]->toHex());
-                    saveSettingsNow();
+                float swX = x + 195.0f;
+                for (size_t p = 0; p < presets.size(); ++p) {
+                    sf::FloatRect swRect{{swX + p * 28.0f, ry + 8.0f}, {22.0f, 22.0f}};
+                    bool sel = (*targets[i] == presets[p].color);
+                    drawRoundedRect(target, swRect, 5.0f, toSf(presets[p].color),
+                                    sel ? sf::Color::White : theme::BorderSubtle, sel ? 2.2f : 1.0f);
+                    if (swRect.contains(mousePos_) && mousePressedEdge_) {
+                        *targets[i] = presets[p].color;
+                        colorHexInputs_[i].setValue(targets[i]->toHex());
+                        saveSettingsNow();
+                    }
                 }
-            }
 
-            dropRects[i] = {{x + 468.0f, ry + 2.0f}, {180.0f, 36.0f}};
-            std::string selName = tr("settings.color.custom");
-            for (const auto& p : presets) {
-                if (*targets[i] == p.color) { selName = p.name; break; }
-            }
-            drawDropdownHeader(target, text_, dropRects[i], selName, colorDrops_[i],
-                               mousePos_, mousePressedEdge_, toSf(*targets[i]));
+                dropRects[i] = {{x + 468.0f, ry + 2.0f}, {180.0f, 36.0f}};
+                std::string selName = tr("settings.color.custom");
+                for (const auto& p : presets) {
+                    if (*targets[i] == p.color) { selName = p.name; break; }
+                }
+                drawDropdownHeader(target, text_, dropRects[i], selName, colorDrops_[i],
+                                   mousePos_, mousePressedEdge_, toSf(*targets[i]));
 
-            sf::FloatRect hexRect{{x + 662.0f, ry + 2.0f}, {116.0f, 36.0f}};
-            ColorRGBA tmp;
-            bool hexInvalid = !ColorRGBA::fromHex(colorHexInputs_[i].value, tmp);
-            drawTextInput(target, text_, hexRect, colorHexInputs_[i], "#RRGGBB",
-                          mousePos_, mousePressedEdge_, mouseDown_, dt, hexInvalid);
+                sf::FloatRect hexRect{{x + 662.0f, ry + 2.0f}, {116.0f, 36.0f}};
+                ColorRGBA tmp;
+                bool hexInvalid = !ColorRGBA::fromHex(colorHexInputs_[i].value, tmp);
+                drawTextInput(target, text_, hexRect, colorHexInputs_[i], "#RRGGBB",
+                              mousePos_, mousePressedEdge_, mouseDown_, dt, hexInvalid);
+            }
+        } else {
+            // Compact 2-line layout per color row for Tablet & Mobile
+            float rowStep = (card.position.y + card.size.y - 70.0f - cy) / 5.0f;
+            rowStep = std::clamp(rowStep, 66.0f, 82.0f);
+            float swSize = (innerW < 420.0f) ? 18.0f : 21.0f;
+            float swGap = (innerW < 420.0f) ? 4.0f : 6.0f;
+            float hexW = (innerW < 420.0f) ? 94.0f : 112.0f;
+            for (int i = 0; i < 5; ++i) {
+                float ry = cy + i * rowStep;
+                text_.draw(target, text_.ellipsize(rowLabels[i], 13, innerW - hexW - 12.0f, true),
+                           {x, ry + 4.0f}, 13, theme::TextPrimary, true);
+                sf::FloatRect hexRect{{x + innerW - hexW, ry}, {hexW, 28.0f}};
+                ColorRGBA tmp;
+                bool hexInvalid = !ColorRGBA::fromHex(colorHexInputs_[i].value, tmp);
+                drawTextInput(target, text_, hexRect, colorHexInputs_[i], "#RRGGBB",
+                              mousePos_, mousePressedEdge_, mouseDown_, dt, hexInvalid);
+
+                float row2Y = ry + 32.0f;
+                float swatchesEnd = x;
+                for (size_t p = 0; p < presets.size(); ++p) {
+                    sf::FloatRect swRect{{x + p * (swSize + swGap), row2Y + 4.0f}, {swSize, swSize}};
+                    bool sel = (*targets[i] == presets[p].color);
+                    drawRoundedRect(target, swRect, 4.0f, toSf(presets[p].color),
+                                    sel ? sf::Color::White : theme::BorderSubtle, sel ? 2.0f : 1.0f);
+                    if (swRect.contains(mousePos_) && mousePressedEdge_) {
+                        *targets[i] = presets[p].color;
+                        colorHexInputs_[i].setValue(targets[i]->toHex());
+                        saveSettingsNow();
+                    }
+                    swatchesEnd = swRect.position.x + swRect.size.x;
+                }
+                float dropX = swatchesEnd + 10.0f;
+                float dropW = std::max(96.0f, x + innerW - dropX);
+                dropRects[i] = {{dropX, row2Y}, {dropW, 30.0f}};
+                std::string selName = tr("settings.color.custom");
+                for (const auto& p : presets) {
+                    if (*targets[i] == p.color) { selName = p.name; break; }
+                }
+                drawDropdownHeader(target, text_, dropRects[i], selName, colorDrops_[i],
+                                   mousePos_, mousePressedEdge_, toSf(*targets[i]));
+            }
         }
 
         for (int i = 4; i >= 0; --i) {
@@ -714,22 +960,26 @@ void App::renderSettings(sf::RenderTarget& target, float dt) {
             &settings_.keyDown, &settings_.keyPause};
         auto dupFlags = settings_.duplicateControlFlags();
 
+        float keyBtnW = std::min(198.0f, std::max(106.0f, innerW * 0.42f));
         for (int i = 0; i < 5; ++i) {
             float ry = cy + i * 54.0f;
             bool isDup = dupFlags[i];
             sf::FloatRect row{{x, ry}, {innerW, 46.0f}};
             drawRoundedRect(target, row, 10.0f, theme::BgInput,
                             isDup ? theme::Rose : theme::BorderSubtle, isDup ? 1.5f : 1.0f);
-            float labelX = x + 16.0f;
+            float labelX = x + 14.0f;
             if (isDup) {
-                drawIcon(target, IconType::WarningTriangle, {x + 24.0f, ry + 23.0f}, 18.0f, theme::Rose);
-                labelX += 26.0f;
+                drawIcon(target, IconType::WarningTriangle, {x + 22.0f, ry + 23.0f}, 18.0f, theme::Rose);
+                labelX += 24.0f;
             }
-            text_.draw(target, labels[i], {labelX, ry + 12.0f}, 15,
+            float lblMaxW = std::max(60.0f, innerW - keyBtnW - (labelX - x) - 18.0f);
+            unsigned int lblFont = m.isMobile() ? 13 : 15;
+            text_.draw(target, text_.ellipsize(labels[i], lblFont, lblMaxW, isDup),
+                       {labelX, ry + (46.0f - static_cast<float>(lblFont)) * 0.42f}, lblFont,
                        isDup ? theme::RoseSoft : theme::TextPrimary, isDup);
-            sf::FloatRect btnR{{x + innerW - 210.0f, ry + 4.0f}, {198.0f, 38.0f}};
+            sf::FloatRect btnR{{x + innerW - keyBtnW - 6.0f, ry + 4.0f}, {keyBtnW, 38.0f}};
             if (drawButton(target, text_, btnR, kbs[i]->label,
-                           {ButtonStyle::Variant::Secondary, IconType::Keyboard, true, 14, isDup},
+                           {ButtonStyle::Variant::Secondary, IconType::Keyboard, true, 13, isDup},
                            nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt, activeKeybindTarget_ < 0)) {
                 sound_.playClick();
                 activeKeybindTarget_ = i;
@@ -739,25 +989,51 @@ void App::renderSettings(sf::RenderTarget& target, float dt) {
             }
         }
     } else if (settingsTab_ == 4) {
-        sf::FloatRect row{{x, cy + 8.0f}, {innerW, 58.0f}};
-        drawRoundedRect(target, row, 10.0f, theme::BgInput, theme::BorderSubtle, 1.0f);
-        text_.draw(target, tr("settings.system.restore_1p"), {x + 16.0f, cy + 27.0f}, 15, theme::TextPrimary, false);
+        if (innerW >= 540.0f) {
+            sf::FloatRect row{{x, cy + 8.0f}, {innerW, 58.0f}};
+            drawRoundedRect(target, row, 10.0f, theme::BgInput, theme::BorderSubtle, 1.0f);
+            float rSysW = 176.0f;
+            text_.draw(target, text_.ellipsize(tr("settings.system.restore_1p"), 15, innerW - rSysW - 40.0f, false),
+                       {x + 16.0f, cy + 27.0f}, 15, theme::TextPrimary, false);
 
-        sf::FloatRect rSys{{x + innerW - 190.0f, cy + 17.0f}, {176.0f, 40.0f}};
-        drawDropdownHeader(target, text_, rSys,
-                           settings_.restoreSinglePlayer ? tr("common.on") : tr("common.off"),
-                           restore1PDrop_, mousePos_, mousePressedEdge_);
-        int pick = drawDropdownPopup(target, text_, rSys,
-                                     {tr("common.on"), tr("common.off")},
-                                     settings_.restoreSinglePlayer ? 0 : 1,
-                                     restore1PDrop_, mousePos_, mousePressedEdge_);
-        if (pick >= 0) {
-            settings_.restoreSinglePlayer = (pick == 0);
-            saveSettingsNow();
+            sf::FloatRect rSys{{x + innerW - rSysW - 14.0f, cy + 17.0f}, {rSysW, 40.0f}};
+            drawDropdownHeader(target, text_, rSys,
+                               settings_.restoreSinglePlayer ? tr("common.on") : tr("common.off"),
+                               restore1PDrop_, mousePos_, mousePressedEdge_);
+            int pick = drawDropdownPopup(target, text_, rSys,
+                                         {tr("common.on"), tr("common.off")},
+                                         settings_.restoreSinglePlayer ? 0 : 1,
+                                         restore1PDrop_, mousePos_, mousePressedEdge_);
+            if (pick >= 0) {
+                settings_.restoreSinglePlayer = (pick == 0);
+                saveSettingsNow();
+            }
+        } else {
+            auto lines = wrapTextLines(text_, tr("settings.system.restore_1p"), 14, innerW - 28.0f, false);
+            float boxH = 74.0f + static_cast<float>(lines.size()) * 20.0f;
+            sf::FloatRect row{{x, cy + 8.0f}, {innerW, boxH}};
+            drawRoundedRect(target, row, 10.0f, theme::BgInput, theme::BorderSubtle, 1.0f);
+            float ty = cy + 20.0f;
+            for (const auto& ln : lines) {
+                text_.draw(target, ln, {x + 14.0f, ty}, 14, theme::TextPrimary, false);
+                ty += 20.0f;
+            }
+            sf::FloatRect rSys{{x + 14.0f, ty + 8.0f}, {innerW - 28.0f, 38.0f}};
+            drawDropdownHeader(target, text_, rSys,
+                               settings_.restoreSinglePlayer ? tr("common.on") : tr("common.off"),
+                               restore1PDrop_, mousePos_, mousePressedEdge_);
+            int pick = drawDropdownPopup(target, text_, rSys,
+                                         {tr("common.on"), tr("common.off")},
+                                         settings_.restoreSinglePlayer ? 0 : 1,
+                                         restore1PDrop_, mousePos_, mousePressedEdge_);
+            if (pick >= 0) {
+                settings_.restoreSinglePlayer = (pick == 0);
+                saveSettingsNow();
+            }
         }
     }
 
-    if (drawButton(target, text_, {{x, card.position.y + card.size.y - 62.0f}, {160.0f, 44.0f}}, tr("common.back"),
+    if (drawButton(target, text_, {{x, card.position.y + card.size.y - 58.0f}, {std::min(160.0f, innerW), 44.0f}}, tr("common.back"),
                    {ButtonStyle::Variant::Secondary, IconType::Back, false, 15},
                    nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt, activeKeybindTarget_ < 0)) {
         sound_.playClick();
@@ -765,23 +1041,24 @@ void App::renderSettings(sf::RenderTarget& target, float dt) {
     }
 
     if (activeKeybindTarget_ >= 0) {
-        sf::RectangleShape dim({theme::kWindowW * 2.0f, theme::kWindowH * 2.0f});
-        dim.setPosition({-theme::kWindowW * 0.5f, -theme::kWindowH * 0.5f});
+        auto dr = fullDimRect(m);
+        sf::RectangleShape dim(dr.size);
+        dim.setPosition(dr.position);
         dim.setFillColor(sf::Color(5, 10, 20, 200));
         target.draw(dim);
 
         float dlgH = keybindConflictError_ ? 315.0f : 260.0f;
-        sf::FloatRect dlg{{(theme::kWindowW - 480.0f) * 0.5f, 185.0f}, {480.0f, dlgH}};
+        sf::FloatRect dlg = responsiveModalRect(m, 480.0f, dlgH);
         drawRoundedRect(target, dlg, 16.0f, theme::BgSurface,
                         keybindConflictError_ ? theme::Rose : theme::Emerald, 1.8f);
         float dcx = dlg.position.x + dlg.size.x * 0.5f;
-        text_.draw(target, tr("settings.keybind.title"), {dcx, dlg.position.y + 22.0f},
-                   20, theme::TextPrimary, true, TextAlign::Center);
-        text_.draw(target, tr("settings.keybind.prompt"),
-                   {dcx, dlg.position.y + 56.0f},
-                   14, theme::TextSecondary, false, TextAlign::Center);
+        text_.draw(target, text_.ellipsize(tr("settings.keybind.title"), 20, dlg.size.x - 36.0f, true),
+                   {dcx, dlg.position.y + 22.0f}, 20, theme::TextPrimary, true, TextAlign::Center);
+        text_.draw(target, text_.ellipsize(tr("settings.keybind.prompt"), 14, dlg.size.x - 36.0f, false),
+                   {dcx, dlg.position.y + 56.0f}, 14, theme::TextSecondary, false, TextAlign::Center);
 
-        sf::FloatRect keyBox{{dlg.position.x + 80.0f, dlg.position.y + 94.0f}, {320.0f, 62.0f}};
+        float kBoxW = std::min(320.0f, dlg.size.x - 48.0f);
+        sf::FloatRect keyBox{{dcx - kBoxW * 0.5f, dlg.position.y + 94.0f}, {kBoxW, 62.0f}};
         drawRoundedRect(target, keyBox, 12.0f, theme::BgInput,
                         keybindConflictError_ ? theme::Rose : theme::EmeraldBright, 1.5f);
         text_.draw(target, capturedKeyLabel_, {dcx, keyBox.position.y + 17.0f},
@@ -789,21 +1066,23 @@ void App::renderSettings(sf::RenderTarget& target, float dt) {
 
         if (keybindConflictError_) {
             float errY = dlg.position.y + 170.0f;
-            drawIcon(target, IconType::WarningTriangle, {dlg.position.x + 36.0f, errY + 12.0f}, 20.0f, theme::Rose);
-            auto errLines = wrapTextLines(text_, tr("settings.keybind.dup_err"), 13, dlg.size.x - 86.0f);
+            drawIcon(target, IconType::WarningTriangle, {dlg.position.x + 28.0f, errY + 12.0f}, 20.0f, theme::Rose);
+            auto errLines = wrapTextLines(text_, tr("settings.keybind.dup_err"), 13, dlg.size.x - 78.0f);
             for (size_t li = 0; li < errLines.size() && li < 3; ++li) {
-                text_.draw(target, errLines[li], {dlg.position.x + 54.0f, errY + li * 18.0f}, 13, theme::RoseSoft, false);
+                text_.draw(target, errLines[li], {dlg.position.x + 48.0f, errY + li * 18.0f}, 13, theme::RoseSoft, false);
             }
         }
 
         float footY = dlg.position.y + dlg.size.y - 64.0f;
-        if (drawButton(target, text_, {{dlg.position.x + 36.0f, footY}, {184.0f, 44.0f}}, tr("common.cancel"),
+        float actW = std::min(184.0f, (dlg.size.x - 64.0f) * 0.5f);
+        float dPad = std::min(36.0f, (dlg.size.x - actW * 2.0f) * 0.35f);
+        if (drawButton(target, text_, {{dlg.position.x + dPad, footY}, {actW, 44.0f}}, tr("common.cancel"),
                        {ButtonStyle::Variant::Secondary, IconType::Close, true, 15},
                        nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
             activeKeybindTarget_ = -1;
             keybindConflictError_ = false;
         }
-        if (drawButton(target, text_, {{dlg.position.x + dlg.size.x - 220.0f, footY}, {184.0f, 44.0f}}, tr("common.confirm"),
+        if (drawButton(target, text_, {{dlg.position.x + dlg.size.x - dPad - actW, footY}, {actW, 44.0f}}, tr("common.confirm"),
                        {ButtonStyle::Variant::Primary, IconType::Check, true, 15},
                        nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt, !keybindConflictError_)) {
             KeyBinding* kbs[5] = {
@@ -821,30 +1100,34 @@ void App::renderSettings(sf::RenderTarget& target, float dt) {
 }
 
 void App::renderEnterName(sf::RenderTarget& target, float dt) {
-    sf::FloatRect card = centeredPanelRect(520.0f, 290.0f, 165.0f);
+    UiViewportMetrics m = uiMetrics();
+    sf::FloatRect card = responsivePanelRect(m, 520.0f, 290.0f, 165.0f);
     drawRoundedRect(target, card, 18.0f, theme::BgSurface, theme::BorderSubtle, 1.3f);
 
-    float x = card.position.x + 30.0f;
-    float w = card.size.x - 60.0f;
-    text_.draw(target, tr("enter_name.title"), {x, card.position.y + 26.0f}, 22, theme::TextPrimary, true);
-    text_.draw(target, tr("enter_name.desc"), {x, card.position.y + 60.0f}, 13, theme::TextSecondary, false);
+    float pad = m.isMobile() ? 18.0f : 30.0f;
+    float x = card.position.x + pad;
+    float w = card.size.x - pad * 2.0f;
+    text_.draw(target, text_.ellipsize(tr("enter_name.title"), 22, w, true), {x, card.position.y + 24.0f}, 22, theme::TextPrimary, true);
+    text_.draw(target, text_.ellipsize(tr("enter_name.desc"), 13, w, false), {x, card.position.y + 58.0f}, 13, theme::TextSecondary, false);
 
-    drawTextInput(target, text_, {{x, card.position.y + 96.0f}, {w, 46.0f}}, firstTimeNameInput_,
+    drawTextInput(target, text_, {{x, card.position.y + 94.0f}, {w, 46.0f}}, firstTimeNameInput_,
                   tr("enter_name.placeholder"), mousePos_, mousePressedEdge_, mouseDown_, dt, !firstTimeNameError_.empty());
     if (!firstTimeNameError_.empty()) {
-        text_.draw(target, firstTimeNameError_, {x, card.position.y + 150.0f}, 13, theme::Rose, false);
+        text_.draw(target, text_.ellipsize(firstTimeNameError_, 13, w, false), {x, card.position.y + 148.0f}, 13, theme::Rose, false);
     }
 
+    float footY = card.position.y + card.size.y - 66.0f;
+    float backW = std::min(150.0f, (w - 12.0f) * 0.44f);
     if (!enterNameFromStartup_) {
-        if (drawButton(target, text_, {{x, card.position.y + 210.0f}, {150.0f, 46.0f}}, tr("common.back"),
+        if (drawButton(target, text_, {{x, footY}, {backW, 46.0f}}, tr("common.back"),
                        {ButtonStyle::Variant::Secondary, IconType::Back, false, 15},
                        nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
             switchScreen(Screen::MainMenu);
         }
     }
-    float nextBtnW = enterNameFromStartup_ ? w : 190.0f;
-    float nextBtnX = enterNameFromStartup_ ? x : (x + w - 190.0f);
-    if (drawButton(target, text_, {{nextBtnX, card.position.y + 210.0f}, {nextBtnW, 46.0f}}, tr("common.continue"),
+    float nextBtnW = enterNameFromStartup_ ? w : std::min(190.0f, w - backW - 12.0f);
+    float nextBtnX = enterNameFromStartup_ ? x : (x + w - nextBtnW);
+    if (drawButton(target, text_, {{nextBtnX, footY}, {nextBtnW, 46.0f}}, tr("common.continue"),
                    {ButtonStyle::Variant::Primary, IconType::Check, enterNameFromStartup_, 15},
                    nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
         auto vr = validateIngameName(firstTimeNameInput_.value);
@@ -862,14 +1145,16 @@ void App::renderEnterName(sf::RenderTarget& target, float dt) {
 }
 
 void App::renderModeSelect(sf::RenderTarget& target, float dt) {
-    sf::FloatRect card = centeredPanelRect(480.0f, 300.0f, 165.0f);
+    UiViewportMetrics m = uiMetrics();
+    sf::FloatRect card = responsivePanelRect(m, 480.0f, 300.0f, 165.0f);
     drawRoundedRect(target, card, 18.0f, theme::BgSurface, theme::BorderSubtle, 1.3f);
 
-    float x = card.position.x + 28.0f;
-    float w = card.size.x - 56.0f;
-    text_.draw(target, tr("mode.title"), {x, card.position.y + 26.0f}, 22, theme::TextPrimary, true);
+    float pad = m.isMobile() ? 18.0f : 28.0f;
+    float x = card.position.x + pad;
+    float w = card.size.x - pad * 2.0f;
+    text_.draw(target, text_.ellipsize(tr("mode.title"), 22, w, true), {x, card.position.y + 24.0f}, 22, theme::TextPrimary, true);
 
-    if (drawButton(target, text_, {{x, card.position.y + 76.0f}, {w, 58.0f}}, tr("mode.1p"),
+    if (drawButton(target, text_, {{x, card.position.y + 74.0f}, {w, 58.0f}}, tr("mode.1p"),
                    {ButtonStyle::Variant::Primary, IconType::User, false, 17},
                    nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
         sound_.playClick();
@@ -877,7 +1162,7 @@ void App::renderModeSelect(sf::RenderTarget& target, float dt) {
         switchScreen(Screen::SingleTimeMode);
     }
 
-    if (drawButton(target, text_, {{x, card.position.y + 150.0f}, {w, 58.0f}}, tr("mode.2p"),
+    if (drawButton(target, text_, {{x, card.position.y + 148.0f}, {w, 58.0f}}, tr("mode.2p"),
                    {ButtonStyle::Variant::Secondary, IconType::Users, false, 17},
                    nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
         sound_.playClick();
@@ -885,7 +1170,7 @@ void App::renderModeSelect(sf::RenderTarget& target, float dt) {
         switchScreen(Screen::MultiMenu);
     }
 
-    if (drawButton(target, text_, {{x, card.position.y + 228.0f}, {150.0f, 44.0f}}, tr("common.back"),
+    if (drawButton(target, text_, {{x, card.position.y + card.size.y - 62.0f}, {std::min(150.0f, w), 44.0f}}, tr("common.back"),
                    {ButtonStyle::Variant::Ghost, IconType::Back, false, 15},
                    nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
         switchScreen(Screen::MainMenu);
@@ -893,15 +1178,17 @@ void App::renderModeSelect(sf::RenderTarget& target, float dt) {
 }
 
 void App::renderSingleSetup(sf::RenderTarget& target, float dt) {
-    sf::FloatRect card = centeredPanelRect(540.0f, 380.0f, 150.0f);
+    UiViewportMetrics m = uiMetrics();
+    sf::FloatRect card = responsivePanelRect(m, 540.0f, m.isMobile() ? 410.0f : 380.0f, 150.0f);
     drawRoundedRect(target, card, 18.0f, theme::BgSurface, theme::BorderSubtle, 1.3f);
 
-    float x = card.position.x + 30.0f;
-    float w = card.size.x - 60.0f;
-    float y = card.position.y + 26.0f;
+    float pad = m.isMobile() ? 18.0f : 30.0f;
+    float x = card.position.x + pad;
+    float w = card.size.x - pad * 2.0f;
+    float y = card.position.y + 24.0f;
 
     auto backBtn = [&](Screen dest) {
-        if (drawButton(target, text_, {{x, card.position.y + card.size.y - 66.0f}, {150.0f, 44.0f}}, tr("common.back"),
+        if (drawButton(target, text_, {{x, card.position.y + card.size.y - 64.0f}, {std::min(150.0f, w * 0.44f), 44.0f}}, tr("common.back"),
                        {ButtonStyle::Variant::Ghost, IconType::Back, false, 15},
                        nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
             sound_.playClick();
@@ -910,7 +1197,7 @@ void App::renderSingleSetup(sf::RenderTarget& target, float dt) {
     };
 
     if (screen_ == Screen::SingleTimeMode) {
-        text_.draw(target, tr("setup.time.title"), {x, y}, 20, theme::TextPrimary, true);
+        text_.draw(target, text_.ellipsize(tr("setup.time.title"), 20, w, true), {x, y}, 20, theme::TextPrimary, true);
         if (drawButton(target, text_, {{x, y + 60.0f}, {w, 60.0f}}, tr("setup.time.timed"),
                        {ButtonStyle::Variant::Primary, IconType::Clock, false, 16},
                        nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
@@ -925,20 +1212,25 @@ void App::renderSingleSetup(sf::RenderTarget& target, float dt) {
         }
         backBtn(Screen::ModeSelect);
     } else if (screen_ == Screen::SingleTimeSource) {
-        text_.draw(target, tr("setup.timesrc.title"), {x, y}, 20, theme::TextPrimary, true);
+        text_.draw(target, text_.ellipsize(tr("setup.timesrc.title"), 20, w, true), {x, y}, 20, theme::TextPrimary, true);
         if (drawButton(target, text_, {{x, y + 48.0f}, {w, 54.0f}}, tr("setup.timesrc.level"),
                        {ButtonStyle::Variant::Primary, IconType::Zap, false, 15},
                        nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
             pending1PConfig_.timeSource = TimeSource::ByLevel;
             switchScreen(Screen::SingleFoodMode);
         }
-        text_.draw(target, tr("setup.timesrc.custom_label"), {x, y + 118.0f}, 14, theme::TextSecondary, false);
-        drawTextInput(target, text_, {{x, y + 146.0f}, {90.0f, 42.0f}}, customMinInput_, "mm",
+        text_.draw(target, text_.ellipsize(tr("setup.timesrc.custom_label"), 14, w, false), {x, y + 118.0f}, 14, theme::TextSecondary, false);
+        bool stackCustom = (w < 430.0f);
+        float mmW = stackCustom ? (w - 24.0f) * 0.5f : 90.0f;
+        drawTextInput(target, text_, {{x, y + 146.0f}, {mmW, 42.0f}}, customMinInput_, "mm",
                       mousePos_, mousePressedEdge_, mouseDown_, dt);
-        text_.draw(target, ":", {x + 98.0f, y + 153.0f}, 20, theme::TextPrimary, true);
-        drawTextInput(target, text_, {{x + 114.0f, y + 146.0f}, {90.0f, 42.0f}}, customSecInput_, "ss",
+        text_.draw(target, ":", {x + mmW + 8.0f, y + 153.0f}, 20, theme::TextPrimary, true);
+        drawTextInput(target, text_, {{x + mmW + 24.0f, y + 146.0f}, {mmW, 42.0f}}, customSecInput_, "ss",
                       mousePos_, mousePressedEdge_, mouseDown_, dt);
-        if (drawButton(target, text_, {{x + 220.0f, y + 146.0f}, {w - 220.0f, 42.0f}}, tr("setup.timesrc.custom_btn"),
+        sf::FloatRect customBtnR = stackCustom
+                                       ? sf::FloatRect{{x, y + 198.0f}, {w, 42.0f}}
+                                       : sf::FloatRect{{x + 220.0f, y + 146.0f}, {w - 220.0f, 42.0f}};
+        if (drawButton(target, text_, customBtnR, tr("setup.timesrc.custom_btn"),
                        {ButtonStyle::Variant::Secondary, IconType::Clock, false, 15},
                        nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
             int m = 0;
@@ -956,11 +1248,12 @@ void App::renderSingleSetup(sf::RenderTarget& target, float dt) {
             }
         }
         if (!customTimeError_.empty()) {
-            text_.draw(target, customTimeError_, {x, y + 196.0f}, 13, theme::Rose, false);
+            text_.draw(target, text_.ellipsize(customTimeError_, 13, w, false),
+                       {x, stackCustom ? (y + 248.0f) : (y + 196.0f)}, 13, theme::Rose, false);
         }
         backBtn(Screen::SingleTimeMode);
     } else if (screen_ == Screen::SingleFoodMode) {
-        text_.draw(target, tr("setup.food.title"), {x, y}, 20, theme::TextPrimary, true);
+        text_.draw(target, text_.ellipsize(tr("setup.food.title"), 20, w, true), {x, y}, 20, theme::TextPrimary, true);
         if (drawButton(target, text_, {{x, y + 58.0f}, {w, 60.0f}}, tr("setup.food.normal"),
                        {ButtonStyle::Variant::Secondary, IconType::Check, false, 15},
                        nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
@@ -975,7 +1268,7 @@ void App::renderSingleSetup(sf::RenderTarget& target, float dt) {
         }
         backBtn(Screen::SingleTimeSource);
     } else if (screen_ == Screen::SingleSnakeLevel) {
-        text_.draw(target, tr("setup.snake.title"), {x, y}, 20, theme::TextPrimary, true);
+        text_.draw(target, text_.ellipsize(tr("setup.snake.title"), 20, w, true), {x, y}, 20, theme::TextPrimary, true);
         const std::string opts[3] = {tr("setup.snake.easy"), tr("setup.snake.med"), tr("setup.snake.hard")};
         for (int i = 0; i < 3; ++i) {
             if (drawButton(target, text_, {{x, y + 52.0f + i * 66.0f}, {w, 54.0f}}, opts[i],
@@ -987,7 +1280,7 @@ void App::renderSingleSetup(sf::RenderTarget& target, float dt) {
         }
         backBtn(pending1PConfig_.timeMode == TimeMode::Timed ? Screen::SingleFoodMode : Screen::SingleTimeMode);
     } else if (screen_ == Screen::SingleMapSize) {
-        text_.draw(target, tr("setup.size.title"), {x, y}, 20, theme::TextPrimary, true);
+        text_.draw(target, text_.ellipsize(tr("setup.size.title"), 20, w, true), {x, y}, 20, theme::TextPrimary, true);
         const std::string opts[3] = {tr("setup.size.small"), tr("setup.size.med"), tr("setup.size.large")};
         for (int i = 0; i < 3; ++i) {
             if (drawButton(target, text_, {{x, y + 52.0f + i * 66.0f}, {w, 54.0f}}, opts[i],
@@ -999,7 +1292,7 @@ void App::renderSingleSetup(sf::RenderTarget& target, float dt) {
         }
         backBtn(Screen::SingleSnakeLevel);
     } else if (screen_ == Screen::SingleMapLevel) {
-        text_.draw(target, tr("setup.map.title"), {x, y}, 20, theme::TextPrimary, true);
+        text_.draw(target, text_.ellipsize(tr("setup.map.title"), 20, w, true), {x, y}, 20, theme::TextPrimary, true);
         const std::string opts[3] = {tr("setup.map.easy"), tr("setup.map.med"), tr("setup.map.hard")};
         for (int i = 0; i < 3; ++i) {
             if (drawButton(target, text_, {{x, y + 52.0f + i * 66.0f}, {w, 54.0f}}, opts[i],
@@ -1011,8 +1304,8 @@ void App::renderSingleSetup(sf::RenderTarget& target, float dt) {
         }
         backBtn(Screen::SingleMapSize);
     } else if (screen_ == Screen::SingleDelay) {
-        text_.draw(target, tr("setup.delay.title"), {x, y}, 20, theme::TextPrimary, true);
-        text_.draw(target, tr("setup.delay.label"), {x, y + 54.0f}, 14, theme::TextSecondary, false);
+        text_.draw(target, text_.ellipsize(tr("setup.delay.title"), 20, w, true), {x, y}, 20, theme::TextPrimary, true);
+        text_.draw(target, text_.ellipsize(tr("setup.delay.label"), 14, w, false), {x, y + 54.0f}, 14, theme::TextSecondary, false);
 
         const int delayVals[5] = {0, 3, 5, 10, 15};
         const std::vector<std::string> delayOpts = {
@@ -1029,7 +1322,8 @@ void App::renderSingleSetup(sf::RenderTarget& target, float dt) {
         sf::FloatRect dropRect{{x, y + 86.0f}, {w, 46.0f}};
         drawDropdownHeader(target, text_, dropRect, delayOpts[curIdx], singleDelayDrop_, mousePos_, mousePressedEdge_);
 
-        if (drawButton(target, text_, {{x + w - 220.0f, card.position.y + card.size.y - 66.0f}, {220.0f, 44.0f}},
+        float startW = std::min(220.0f, w * 0.56f);
+        if (drawButton(target, text_, {{x + w - startW, card.position.y + card.size.y - 64.0f}, {startW, 44.0f}},
                        tr("setup.delay.start_btn"),
                        {ButtonStyle::Variant::Primary, IconType::Play, true, 15},
                        nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt, !singleDelayDrop_.open)) {
@@ -1047,13 +1341,15 @@ void App::renderSingleSetup(sf::RenderTarget& target, float dt) {
 }
 
 void App::renderMultiMenu(sf::RenderTarget& target, float dt) {
-    sf::FloatRect card = centeredPanelRect(520.0f, 320.0f, 160.0f);
+    UiViewportMetrics m = uiMetrics();
+    sf::FloatRect card = responsivePanelRect(m, 520.0f, 320.0f, 160.0f);
     drawRoundedRect(target, card, 18.0f, theme::BgSurface, theme::BorderSubtle, 1.3f);
 
-    float x = card.position.x + 30.0f;
-    float w = card.size.x - 60.0f;
-    text_.draw(target, tr("multi.title"), {x, card.position.y + 24.0f}, 20, theme::TextPrimary, true);
-    text_.draw(target, tr("multi.desc"), {x, card.position.y + 54.0f}, 13, theme::TextSecondary, false);
+    float pad = m.isMobile() ? 18.0f : 30.0f;
+    float x = card.position.x + pad;
+    float w = card.size.x - pad * 2.0f;
+    text_.draw(target, text_.ellipsize(tr("multi.title"), 20, w, true), {x, card.position.y + 24.0f}, 20, theme::TextPrimary, true);
+    text_.draw(target, text_.ellipsize(tr("multi.desc"), 13, w, false), {x, card.position.y + 54.0f}, 13, theme::TextSecondary, false);
 
     if (drawButton(target, text_, {{x, card.position.y + 92.0f}, {w, 58.0f}}, tr("multi.create"),
                    {ButtonStyle::Variant::Primary, IconType::Users, false, 16},
@@ -1081,10 +1377,10 @@ void App::renderMultiMenu(sf::RenderTarget& target, float dt) {
     }
 
     if (!multiError_.empty()) {
-        text_.draw(target, multiError_, {x, card.position.y + 234.0f}, 13, theme::Rose, false);
+        text_.draw(target, text_.ellipsize(multiError_, 13, w, false), {x, card.position.y + 234.0f}, 13, theme::Rose, false);
     }
 
-    if (drawButton(target, text_, {{x, card.position.y + 256.0f}, {150.0f, 44.0f}}, tr("common.back"),
+    if (drawButton(target, text_, {{x, card.position.y + card.size.y - 62.0f}, {std::min(150.0f, w), 44.0f}}, tr("common.back"),
                    {ButtonStyle::Variant::Ghost, IconType::Back, false, 15},
                    nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
         switchScreen(Screen::ModeSelect);
@@ -1092,16 +1388,18 @@ void App::renderMultiMenu(sf::RenderTarget& target, float dt) {
 }
 
 void App::renderMultiJoinCode(sf::RenderTarget& target, float dt) {
+    UiViewportMetrics m = uiMetrics();
     auto snap = p2p_.snapshot();
     if (snap.status == P2PStatus::SelectRoom && !snap.discoveredRooms.empty()) {
-        sf::FloatRect card = centeredPanelRect(640.0f, 430.0f, 130.0f);
+        sf::FloatRect card = responsivePanelRect(m, 640.0f, 430.0f, 130.0f);
         drawRoundedRect(target, card, 18.0f, theme::BgSurface, theme::Emerald, 1.5f);
-        float x = card.position.x + 28.0f;
-        float w = card.size.x - 56.0f;
+        float pad = m.isMobile() ? 18.0f : 28.0f;
+        float x = card.position.x + pad;
+        float w = card.size.x - pad * 2.0f;
         float y = card.position.y + 24.0f;
 
-        text_.draw(target, trFmt("multi.select_room_title", {snap.roomCode}), {x, y}, 21, theme::TextPrimary, true);
-        text_.draw(target, tr("multi.select_room_desc"), {x, y + 32.0f}, 13, theme::TextSecondary, false);
+        text_.draw(target, text_.ellipsize(trFmt("multi.select_room_title", {snap.roomCode}), 21, w, true), {x, y}, 21, theme::TextPrimary, true);
+        text_.draw(target, text_.ellipsize(tr("multi.select_room_desc"), 13, w, false), {x, y + 32.0f}, 13, theme::TextSecondary, false);
 
         float ry = y + 66.0f;
         size_t maxShow = std::min<size_t>(4, snap.discoveredRooms.size());
@@ -1121,7 +1419,7 @@ void App::renderMultiJoinCode(sf::RenderTarget& target, float dt) {
             ry += 66.0f;
         }
 
-        if (drawButton(target, text_, {{x, card.position.y + card.size.y - 62.0f}, {160.0f, 44.0f}}, tr("common.back"),
+        if (drawButton(target, text_, {{x, card.position.y + card.size.y - 62.0f}, {std::min(160.0f, w), 44.0f}}, tr("common.back"),
                        {ButtonStyle::Variant::Ghost, IconType::Back, false, 15},
                        nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
             p2p_.leaveRoom();
@@ -1130,15 +1428,16 @@ void App::renderMultiJoinCode(sf::RenderTarget& target, float dt) {
         return;
     }
 
-    sf::FloatRect card = centeredPanelRect(540.0f, 350.0f, 150.0f);
+    sf::FloatRect card = responsivePanelRect(m, 540.0f, m.isMobile() ? 380.0f : 350.0f, 150.0f);
     drawRoundedRect(target, card, 18.0f, theme::BgSurface, theme::BorderSubtle, 1.3f);
 
-    float x = card.position.x + 30.0f;
-    float w = card.size.x - 60.0f;
+    float pad = m.isMobile() ? 18.0f : 30.0f;
+    float x = card.position.x + pad;
+    float w = card.size.x - pad * 2.0f;
     bool searching = (snap.status == P2PStatus::Searching);
 
-    text_.draw(target, tr("multi.join_title"), {x, card.position.y + 24.0f}, 22, theme::TextPrimary, true);
-    text_.draw(target, tr("multi.join_desc"), {x, card.position.y + 58.0f}, 13, theme::TextSecondary, false);
+    text_.draw(target, text_.ellipsize(tr("multi.join_title"), 22, w, true), {x, card.position.y + 24.0f}, 22, theme::TextPrimary, true);
+    text_.draw(target, text_.ellipsize(tr("multi.join_desc"), 13, w, false), {x, card.position.y + 58.0f}, 13, theme::TextSecondary, false);
 
     drawTextInput(target, text_, {{x, card.position.y + 98.0f}, {w, 48.0f}}, joinCodeInput_,
                   tr("multi.join_placeholder"), mousePos_, mousePressedEdge_, mouseDown_, dt, !multiError_.empty());
@@ -1148,7 +1447,7 @@ void App::renderMultiJoinCode(sf::RenderTarget& target, float dt) {
     if (searching) {
         int secElapsed = (snap.searchElapsedMs + 999) / 1000;
         int secTotal = std::max(1, snap.searchTimeoutMs / 1000);
-        text_.draw(target, trFmt("multi.searching_time", {std::to_string(secElapsed), std::to_string(secTotal)}),
+        text_.draw(target, text_.ellipsize(trFmt("multi.searching_time", {std::to_string(secElapsed), std::to_string(secTotal)}), 14, w, true),
                    {x, card.position.y + 206.0f}, 14, theme::Sky, true);
     } else if (!multiError_.empty()) {
         auto errLines = wrapTextLines(text_, multiError_, 13, w);
@@ -1158,67 +1457,106 @@ void App::renderMultiJoinCode(sf::RenderTarget& target, float dt) {
             ey += 18.0f;
         }
         if (!snap.versionMismatchError) {
-            text_.draw(target, tr("multi.firewall_hint"), {x, card.position.y + 236.0f}, 11, theme::TextMuted, false);
+            text_.draw(target, text_.ellipsize(tr("multi.firewall_hint"), 11, w, false),
+                       {x, card.position.y + 236.0f}, 11, theme::TextMuted, false);
         }
     }
 
-    if (drawButton(target, text_, {{x, card.position.y + 258.0f}, {140.0f, 46.0f}}, tr("common.back"),
-                   {ButtonStyle::Variant::Ghost, IconType::Back, false, 15},
-                   nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
-        p2p_.leaveRoom();
-        switchScreen(Screen::MultiMenu);
-    }
-
-    if (snap.versionMismatchError) {
-        if (drawButton(target, text_, {{x + 150.0f, card.position.y + 258.0f}, {170.0f, 46.0f}},
-                       tr("update.now"),
+    float footY = card.position.y + card.size.y - 64.0f;
+    if (snap.versionMismatchError && w < 440.0f) {
+        float halfW = (w - 10.0f) * 0.5f;
+        if (drawButton(target, text_, {{x, footY - 52.0f}, {w, 42.0f}}, tr("update.now"),
                        {ButtonStyle::Variant::Primary, IconType::Zap, false, 13},
                        nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
             sound_.playClick();
             auto upd = updateChecker_.snapshot();
-            if (upd.updateAvailable) {
-                showUpdateModal_ = true;
-            } else {
+            if (upd.updateAvailable) showUpdateModal_ = true;
+            else {
                 manualCheckPendingToast_ = true;
                 updateChecker_.startCheckAsync(opts_.updateUrl);
             }
         }
-    }
+        if (drawButton(target, text_, {{x, footY}, {halfW, 44.0f}}, tr("common.back"),
+                       {ButtonStyle::Variant::Ghost, IconType::Back, false, 14},
+                       nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
+            p2p_.leaveRoom();
+            switchScreen(Screen::MultiMenu);
+        }
+        if (drawButton(target, text_, {{x + w - halfW, footY}, {halfW, 44.0f}}, tr("multi.join_btn"),
+                       {ButtonStyle::Variant::Primary, IconType::Check, false, 14},
+                       nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt,
+                       !searching && joinCodeInput_.value.size() == 6)) {
+            multiError_.clear();
+            p2p_.joinRoom(settings_.ingameName, joinCodeInput_.value, opts_.discoveryPort, joinIpInput_.value);
+        }
+    } else {
+        float backW = std::min(140.0f, w * 0.36f);
+        float joinW = std::min(160.0f, w * 0.42f);
+        if (drawButton(target, text_, {{x, footY}, {backW, 46.0f}}, tr("common.back"),
+                       {ButtonStyle::Variant::Ghost, IconType::Back, false, 15},
+                       nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
+            p2p_.leaveRoom();
+            switchScreen(Screen::MultiMenu);
+        }
 
-    if (drawButton(target, text_, {{x + w - 160.0f, card.position.y + 258.0f}, {160.0f, 46.0f}}, tr("multi.join_btn"),
-                   {ButtonStyle::Variant::Primary, IconType::Check, false, 15},
-                   nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt,
-                   !searching && joinCodeInput_.value.size() == 6)) {
-        multiError_.clear();
-        p2p_.joinRoom(settings_.ingameName, joinCodeInput_.value, opts_.discoveryPort, joinIpInput_.value);
+        if (snap.versionMismatchError) {
+            float updW = std::max(100.0f, w - backW - joinW - 16.0f);
+            if (drawButton(target, text_, {{x + backW + 8.0f, footY}, {updW, 46.0f}},
+                           tr("update.now"),
+                           {ButtonStyle::Variant::Primary, IconType::Zap, false, 13},
+                           nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
+                sound_.playClick();
+                auto upd = updateChecker_.snapshot();
+                if (upd.updateAvailable) {
+                    showUpdateModal_ = true;
+                } else {
+                    manualCheckPendingToast_ = true;
+                    updateChecker_.startCheckAsync(opts_.updateUrl);
+                }
+            }
+        }
+
+        if (drawButton(target, text_, {{x + w - joinW, footY}, {joinW, 46.0f}}, tr("multi.join_btn"),
+                       {ButtonStyle::Variant::Primary, IconType::Check, false, 15},
+                       nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt,
+                       !searching && joinCodeInput_.value.size() == 6)) {
+            multiError_.clear();
+            p2p_.joinRoom(settings_.ingameName, joinCodeInput_.value, opts_.discoveryPort, joinIpInput_.value);
+        }
     }
 }
 
 void App::renderMultiLobby(sf::RenderTarget& target, float dt) {
+    UiViewportMetrics m = uiMetrics();
     auto snap = p2p_.snapshot();
-    sf::FloatRect card{{80.0f, 32.0f}, {theme::kWindowW - 160.0f, theme::kWindowH - 64.0f}};
+    float targetH = m.isDesktop() ? 636.0f : std::min(760.0f, m.viewH - m.outerMargin() * 2.0f);
+    sf::FloatRect card = responsivePanelRect(m, 960.0f, targetH, 32.0f, false);
     drawRoundedRect(target, card, 20.0f, theme::BgSurface, theme::BorderSubtle, 1.4f);
 
-    float x = card.position.x + 32.0f;
-    float y = card.position.y + 24.0f;
-    float innerW = card.size.x - 64.0f;
+    float pad = m.isMobile() ? 16.0f : 32.0f;
+    float x = card.position.x + pad;
+    float y = card.position.y + (m.isMobile() ? 18.0f : 24.0f);
+    float innerW = card.size.x - pad * 2.0f;
+    bool narrowLobby = (innerW < 540.0f);
 
-    text_.draw(target, tr("lobby.title"), {x, y}, 26, theme::TextPrimary, true);
-    text_.draw(target, trFmt("lobby.code", {snap.roomCode}), {x, y + 36.0f}, 20, theme::EmeraldBright, true);
+    float headerLeftMaxW = narrowLobby ? innerW : (innerW - 180.0f);
+    text_.draw(target, text_.ellipsize(tr("lobby.title"), narrowLobby ? 21 : 26, headerLeftMaxW, true),
+               {x, y}, narrowLobby ? 21 : 26, theme::TextPrimary, true);
+    text_.draw(target, text_.ellipsize(trFmt("lobby.code", {snap.roomCode}), narrowLobby ? 17 : 20, headerLeftMaxW, true),
+               {x, y + (narrowLobby ? 30.0f : 36.0f)}, narrowLobby ? 17 : 20, theme::EmeraldBright, true);
+    float infoSubY = y + (narrowLobby ? 56.0f : 64.0f);
     if (!snap.localIpSummary.empty()) {
-        text_.draw(target, trFmt("lobby.lan_ip", {snap.localIpSummary}), {x, y + 64.0f}, 13, theme::TextSecondary, false);
+        text_.draw(target, text_.ellipsize(trFmt("lobby.lan_ip", {snap.localIpSummary}), 13, headerLeftMaxW, false),
+                   {x, infoSubY}, 13, theme::TextSecondary, false);
+        infoSubY += 20.0f;
     }
     if (snap.role == P2PRole::Host && !snap.opponentConnected && p2p_.hostDiscoveryPort() != 0) {
-        text_.draw(target, trFmt("lobby.broadcasting", {std::to_string(p2p_.hostDiscoveryPort())}),
-                   {x, y + 84.0f}, 12, theme::EmeraldBright, false);
+        text_.draw(target, text_.ellipsize(trFmt("lobby.broadcasting", {std::to_string(p2p_.hostDiscoveryPort())}), 12, headerLeftMaxW, false),
+                   {x, infoSubY}, 12, theme::EmeraldBright, false);
+        infoSubY += 18.0f;
     }
 
-    float topBtnW = 160.0f;
-    float topBtnX = x + innerW - topBtnW;
-    if (drawButton(target, text_, {{topBtnX, y}, {topBtnW, 42.0f}}, tr("lobby.settings"),
-                   {ButtonStyle::Variant::Secondary, IconType::Settings, false, 15},
-                   nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt,
-                   !showLobbySettingsModal_ && !showExitConfirmModal_)) {
+    auto openLobbySettings = [&]() {
         sound_.playClick();
         lobbyDraftConfig_ = snap.lobbyConfig;
         lobbyMinInput_.setValue(std::to_string(lobbyDraftConfig_.customMinutes));
@@ -1241,40 +1579,100 @@ void App::renderMultiLobby(sf::RenderTarget& target, float dt) {
         }
         lobbyPauseWaitDrop_.open = lobbyDelayDrop_.open = lobbyReconnectDrop_.open = false;
         showLobbySettingsModal_ = true;
-    }
-    if (drawButton(target, text_, {{topBtnX, y + 50.0f}, {topBtnW, 42.0f}}, tr("lobby.exit"),
-                   {ButtonStyle::Variant::Danger, IconType::Exit, false, 15},
-                   nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt,
-                   !showLobbySettingsModal_ && !showExitConfirmModal_)) {
-        sound_.playClick();
-        showExitConfirmModal_ = true;
-    }
+    };
 
     float pCardY = y + 114.0f;
-    float pCardW = (innerW - 24.0f) * 0.5f;
+    if (!narrowLobby) {
+        float topBtnW = 160.0f;
+        float topBtnX = x + innerW - topBtnW;
+        if (drawButton(target, text_, {{topBtnX, y}, {topBtnW, 42.0f}}, tr("lobby.settings"),
+                       {ButtonStyle::Variant::Secondary, IconType::Settings, false, 15},
+                       nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt,
+                       !showLobbySettingsModal_ && !showExitConfirmModal_)) {
+            openLobbySettings();
+        }
+        if (drawButton(target, text_, {{topBtnX, y + 50.0f}, {topBtnW, 42.0f}}, tr("lobby.exit"),
+                       {ButtonStyle::Variant::Danger, IconType::Exit, false, 15},
+                       nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt,
+                       !showLobbySettingsModal_ && !showExitConfirmModal_)) {
+            sound_.playClick();
+            showExitConfirmModal_ = true;
+        }
+    } else {
+        float btnRowY = std::max(infoSubY + 6.0f, y + 96.0f);
+        float halfW = (innerW - 10.0f) * 0.5f;
+        if (drawButton(target, text_, {{x, btnRowY}, {halfW, 38.0f}}, tr("lobby.settings"),
+                       {ButtonStyle::Variant::Secondary, IconType::Settings, false, 13},
+                       nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt,
+                       !showLobbySettingsModal_ && !showExitConfirmModal_)) {
+            openLobbySettings();
+        }
+        if (drawButton(target, text_, {{x + halfW + 10.0f, btnRowY}, {halfW, 38.0f}}, tr("lobby.exit"),
+                       {ButtonStyle::Variant::Danger, IconType::Exit, false, 13},
+                       nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt,
+                       !showLobbySettingsModal_ && !showExitConfirmModal_)) {
+            sound_.playClick();
+            showExitConfirmModal_ = true;
+        }
+        pCardY = btnRowY + 48.0f;
+    }
 
-    sf::FloatRect myCard{{x, pCardY}, {pCardW, 114.0f}};
-    drawRoundedRect(target, myCard, 14.0f, theme::BgInput, theme::Emerald, 1.4f);
-    std::string myRoleTitle = (snap.role == P2PRole::Host ? tr("lobby.you_host") : tr("lobby.you"));
-    text_.draw(target, myRoleTitle,
-               {myCard.position.x + 18.0f, myCard.position.y + 14.0f}, 12, theme::EmeraldBright, true);
-    text_.draw(target, snap.myName, {myCard.position.x + 18.0f, myCard.position.y + 38.0f}, 20, theme::TextPrimary, true);
-    text_.draw(target, "Ping: " + std::to_string(snap.myPingMs) + " ms",
-               {myCard.position.x + 18.0f, myCard.position.y + 78.0f}, 15, sf::Color(34, 197, 94), true);
+    float infoTopY = 0.0f;
+    if (!narrowLobby) {
+        float pCardW = (innerW - 24.0f) * 0.5f;
+        sf::FloatRect myCard{{x, pCardY}, {pCardW, 114.0f}};
+        drawRoundedRect(target, myCard, 14.0f, theme::BgInput, theme::Emerald, 1.4f);
+        std::string myRoleTitle = (snap.role == P2PRole::Host ? tr("lobby.you_host") : tr("lobby.you"));
+        text_.draw(target, myRoleTitle,
+                   {myCard.position.x + 18.0f, myCard.position.y + 14.0f}, 12, theme::EmeraldBright, true);
+        text_.draw(target, text_.ellipsize(snap.myName, 20, pCardW - 36.0f, true),
+                   {myCard.position.x + 18.0f, myCard.position.y + 38.0f}, 20, theme::TextPrimary, true);
+        text_.draw(target, "Ping: " + std::to_string(snap.myPingMs) + " ms",
+                   {myCard.position.x + 18.0f, myCard.position.y + 78.0f}, 15, sf::Color(34, 197, 94), true);
 
-    sf::FloatRect oppCard{{x + pCardW + 24.0f, pCardY}, {pCardW, 114.0f}};
-    drawRoundedRect(target, oppCard, 14.0f, theme::BgInput,
-                    snap.opponentConnected ? theme::Sky : theme::BorderSubtle, 1.4f);
-    std::string oppRoleTitle = (snap.role == P2PRole::Host ? tr("lobby.opponent") : tr("lobby.host"));
-    text_.draw(target, oppRoleTitle,
-               {oppCard.position.x + 18.0f, oppCard.position.y + 14.0f}, 12, theme::Sky, true);
-    text_.draw(target, snap.opponentConnected ? snap.opponentName : tr("lobby.waiting"),
-               {oppCard.position.x + 18.0f, oppCard.position.y + 38.0f},
-               snap.opponentConnected ? 20 : 15,
-               snap.opponentConnected ? theme::TextPrimary : theme::TextMuted, true);
-    if (snap.opponentConnected) {
-        text_.draw(target, "Ping: " + std::to_string(snap.opponentPingMs) + " ms",
-                   {oppCard.position.x + 18.0f, oppCard.position.y + 78.0f}, 15, sf::Color(34, 197, 94), true);
+        sf::FloatRect oppCard{{x + pCardW + 24.0f, pCardY}, {pCardW, 114.0f}};
+        drawRoundedRect(target, oppCard, 14.0f, theme::BgInput,
+                        snap.opponentConnected ? theme::Sky : theme::BorderSubtle, 1.4f);
+        std::string oppRoleTitle = (snap.role == P2PRole::Host ? tr("lobby.opponent") : tr("lobby.host"));
+        text_.draw(target, oppRoleTitle,
+                   {oppCard.position.x + 18.0f, oppCard.position.y + 14.0f}, 12, theme::Sky, true);
+        text_.draw(target, text_.ellipsize(snap.opponentConnected ? snap.opponentName : tr("lobby.waiting"),
+                                           snap.opponentConnected ? 20 : 15, pCardW - 36.0f, true),
+                   {oppCard.position.x + 18.0f, oppCard.position.y + 38.0f},
+                   snap.opponentConnected ? 20 : 15,
+                   snap.opponentConnected ? theme::TextPrimary : theme::TextMuted, true);
+        if (snap.opponentConnected) {
+            text_.draw(target, "Ping: " + std::to_string(snap.opponentPingMs) + " ms",
+                       {oppCard.position.x + 18.0f, oppCard.position.y + 78.0f}, 15, sf::Color(34, 197, 94), true);
+        }
+        infoTopY = pCardY + 130.0f;
+    } else {
+        float cH = 74.0f;
+        sf::FloatRect myCard{{x, pCardY}, {innerW, cH}};
+        drawRoundedRect(target, myCard, 12.0f, theme::BgInput, theme::Emerald, 1.4f);
+        std::string myRoleTitle = (snap.role == P2PRole::Host ? tr("lobby.you_host") : tr("lobby.you"));
+        text_.draw(target, myRoleTitle, {myCard.position.x + 14.0f, myCard.position.y + 10.0f}, 11, theme::EmeraldBright, true);
+        text_.draw(target, text_.ellipsize(snap.myName, 17, innerW - 110.0f, true),
+                   {myCard.position.x + 14.0f, myCard.position.y + 34.0f}, 17, theme::TextPrimary, true);
+        text_.draw(target, std::to_string(snap.myPingMs) + " ms",
+                   {myCard.position.x + innerW - 14.0f, myCard.position.y + 36.0f}, 14, sf::Color(34, 197, 94), true, TextAlign::Right);
+
+        float oppY = pCardY + cH + 8.0f;
+        sf::FloatRect oppCard{{x, oppY}, {innerW, cH}};
+        drawRoundedRect(target, oppCard, 12.0f, theme::BgInput,
+                        snap.opponentConnected ? theme::Sky : theme::BorderSubtle, 1.4f);
+        std::string oppRoleTitle = (snap.role == P2PRole::Host ? tr("lobby.opponent") : tr("lobby.host"));
+        text_.draw(target, oppRoleTitle, {oppCard.position.x + 14.0f, oppCard.position.y + 10.0f}, 11, theme::Sky, true);
+        text_.draw(target, text_.ellipsize(snap.opponentConnected ? snap.opponentName : tr("lobby.waiting"),
+                                           snap.opponentConnected ? 17 : 14, innerW - 110.0f, true),
+                   {oppCard.position.x + 14.0f, oppCard.position.y + 34.0f},
+                   snap.opponentConnected ? 17 : 14,
+                   snap.opponentConnected ? theme::TextPrimary : theme::TextMuted, true);
+        if (snap.opponentConnected) {
+            text_.draw(target, std::to_string(snap.opponentPingMs) + " ms",
+                       {oppCard.position.x + innerW - 14.0f, oppCard.position.y + 36.0f}, 14, sf::Color(34, 197, 94), true, TextAlign::Right);
+        }
+        infoTopY = oppY + cH + 10.0f;
     }
 
     // Detailed vertical left-aligned scrollable match info card
@@ -1289,22 +1687,24 @@ void App::renderMultiLobby(sf::RenderTarget& target, float dt) {
         return sec <= 0 ? tr(unsetKey) : trFmt("common.seconds_fmt", {std::to_string(sec)});
     };
 
-    std::vector<std::string> infoLines;
+    std::vector<std::string> rawInfoLines;
     if (mc.timeMode == TimeMode::Untimed) {
-        infoLines.push_back(trFmt("lobby.info.mode", {tr("lobby.cfg.untimed")}));
+        rawInfoLines.push_back(trFmt("lobby.info.mode", {tr("lobby.cfg.untimed")}));
     } else {
-        infoLines.push_back(trFmt("lobby.info.mode", {tr("lobby.cfg.timed")}));
-        infoLines.push_back(trFmt("lobby.info.time", {std::to_string(computeMatchDurationSeconds(mc))}));
-        infoLines.push_back(trFmt("lobby.info.food", {mc.foodMode == FoodMode::Special ? tr("lobby.cfg.food_special") : tr("lobby.cfg.food_normal")}));
+        rawInfoLines.push_back(trFmt("lobby.info.mode", {tr("lobby.cfg.timed")}));
+        rawInfoLines.push_back(trFmt("lobby.info.time", {std::to_string(computeMatchDurationSeconds(mc))}));
+        rawInfoLines.push_back(trFmt("lobby.info.food", {mc.foodMode == FoodMode::Special ? tr("lobby.cfg.food_special") : tr("lobby.cfg.food_normal")}));
     }
-    infoLines.push_back(trFmt("lobby.info.snake", {diffStr(mc.snakeLevel)}));
-    infoLines.push_back(trFmt("lobby.info.map_size", {sizeStr(mc.mapSize)}));
-    infoLines.push_back(trFmt("lobby.info.map_level", {diffStr(mc.mapLevel)}));
-    infoLines.push_back(trFmt("lobby.info.delay", {secOrUnset(mc.startDelaySec, "common.not_set")}));
-    infoLines.push_back(trFmt("lobby.info.pause_wait", {secOrUnset(mc.pauseConfirmWaitSec, "common.not_set")}));
-    infoLines.push_back(trFmt("lobby.info.reconnect_wait", {secOrUnset(mc.reconnectWaitSec, "common.none")}));
+    rawInfoLines.push_back(trFmt("lobby.info.snake", {diffStr(mc.snakeLevel)}));
+    rawInfoLines.push_back(trFmt("lobby.info.map_size", {sizeStr(mc.mapSize)}));
+    rawInfoLines.push_back(trFmt("lobby.info.map_level", {diffStr(mc.mapLevel)}));
+    rawInfoLines.push_back(trFmt("lobby.info.delay", {secOrUnset(mc.startDelaySec, "common.not_set")}));
+    rawInfoLines.push_back(trFmt("lobby.info.pause_wait", {secOrUnset(mc.pauseConfirmWaitSec, "common.not_set")}));
+    rawInfoLines.push_back(trFmt("lobby.info.reconnect_wait", {secOrUnset(mc.reconnectWaitSec, "common.none")}));
 
-    sf::FloatRect sumRect{{x, pCardY + 130.0f}, {innerW, 200.0f}};
+    float footReserve = 82.0f;
+    float sumH = std::max(104.0f, card.position.y + card.size.y - footReserve - infoTopY);
+    sf::FloatRect sumRect{{x, infoTopY}, {innerW, sumH}};
     drawRoundedRect(target, sumRect, 12.0f, theme::BgInput, theme::BorderSubtle, 1.1f);
 
     const unsigned int infoTexW = static_cast<unsigned int>(sumRect.size.x);
@@ -1313,7 +1713,14 @@ void App::renderMultiLobby(sf::RenderTarget& target, float dt) {
         (void)lobbyInfoTarget_.resize({infoTexW, infoTexH});
     }
 
-    const float lineStep = 26.0f;
+    std::vector<std::string> infoLines;
+    float infoWrapW = std::max(140.0f, sumRect.size.x - 44.0f);
+    for (const auto& rln : rawInfoLines) {
+        auto wrapped = wrapTextLines(text_, rln, 14, infoWrapW, false);
+        infoLines.insert(infoLines.end(), wrapped.begin(), wrapped.end());
+    }
+
+    const float lineStep = 25.0f;
     const float totalInfoH = 20.0f + static_cast<float>(infoLines.size()) * lineStep;
     lobbyInfoMaxScrollY_ = std::max(0.0f, totalInfoH - sumRect.size.y);
     if (!showLobbySettingsModal_ && !showExitConfirmModal_ &&
@@ -1326,7 +1733,7 @@ void App::renderMultiLobby(sf::RenderTarget& target, float dt) {
     float iy = 12.0f - lobbyInfoScrollY_;
     for (const auto& ln : infoLines) {
         if (iy + lineStep >= 0.0f && iy <= sumRect.size.y) {
-            text_.draw(lobbyInfoTarget_, ln, {18.0f, iy}, 14, theme::TextPrimary, false, TextAlign::Left);
+            text_.draw(lobbyInfoTarget_, ln, {16.0f, iy}, 14, theme::TextPrimary, false, TextAlign::Left);
         }
         iy += lineStep;
     }
@@ -1356,7 +1763,8 @@ void App::renderMultiLobby(sf::RenderTarget& target, float dt) {
     }
 
     if (snap.role == P2PRole::Host) {
-        if (drawButton(target, text_, {{x + (innerW - 300.0f) * 0.5f, card.position.y + card.size.y - 74.0f}, {300.0f, 52.0f}},
+        float startW = std::min(300.0f, innerW);
+        if (drawButton(target, text_, {{x + (innerW - startW) * 0.5f, card.position.y + card.size.y - 68.0f}, {startW, 50.0f}},
                        tr("lobby.start"), {ButtonStyle::Variant::Primary, IconType::Play, true, 17},
                        nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt,
                        snap.opponentConnected && !showLobbySettingsModal_ && !showExitConfirmModal_)) {
@@ -1364,41 +1772,63 @@ void App::renderMultiLobby(sf::RenderTarget& target, float dt) {
             p2p_.startMatch(snap.lobbyConfig);
         }
     } else {
-        text_.draw(target, tr("lobby.wait_host"),
-                   {x + innerW * 0.5f, card.position.y + card.size.y - 60.0f}, 16, theme::TextSecondary, true, TextAlign::Center);
+        text_.draw(target, text_.ellipsize(tr("lobby.wait_host"), 15, innerW, true),
+                   {x + innerW * 0.5f, card.position.y + card.size.y - 54.0f}, 15, theme::TextSecondary, true, TextAlign::Center);
     }
 
     if (showLobbySettingsModal_) {
-        sf::RectangleShape dim({theme::kWindowW * 2.0f, theme::kWindowH * 2.0f});
-        dim.setPosition({-theme::kWindowW * 0.5f, -theme::kWindowH * 0.5f});
+        auto dr = fullDimRect(m);
+        sf::RectangleShape dim(dr.size);
+        dim.setPosition(dr.position);
         dim.setFillColor(sf::Color(5, 10, 20, 200));
         target.draw(dim);
 
-        sf::FloatRect dlg{{(theme::kWindowW - 760.0f) * 0.5f, 58.0f}, {760.0f, 584.0f}};
+        bool compactModal = (m.viewW < 760.0f);
+        float modalTargetH = compactModal ? std::min(760.0f, m.viewH - 24.0f) : 584.0f;
+        sf::FloatRect dlg = responsiveModalRect(m, 760.0f, modalTargetH);
         drawRoundedRect(target, dlg, 16.0f, theme::BgSurface, theme::Emerald, 1.6f);
-        float dx = dlg.position.x + 26.0f;
-        float dw = dlg.size.x - 52.0f;
-        float dy = dlg.position.y + 18.0f;
+        float dPad = m.isMobile() ? 14.0f : 26.0f;
+        float dx = dlg.position.x + dPad;
+        float dw = dlg.size.x - dPad * 2.0f;
+        float dy = dlg.position.y + 16.0f;
         bool isHost = (snap.role == P2PRole::Host);
 
-        text_.draw(target, isHost ? tr("lobby.cfg_host") : tr("lobby.cfg_guest"),
-                   {dx, dy}, 20, theme::TextPrimary, true);
+        text_.draw(target, text_.ellipsize(isHost ? tr("lobby.cfg_host") : tr("lobby.cfg_guest"), 19, dw, true),
+                   {dx, dy}, 19, theme::TextPrimary, true);
+
+        const float availRowsH = dlg.size.y - 118.0f;
+        int totalRows = 6 + (lobbyDraftConfig_.timeMode == TimeMode::Timed ? (lobbyDraftConfig_.timeSource == TimeSource::Custom ? 3 : 2) : 0);
+        const float rowStep = compactModal
+                                  ? std::clamp(availRowsH / static_cast<float>(totalRows), 44.0f, 54.0f)
+                                  : 40.0f;
 
         auto toggleRow = [&](float ry, const std::string& lbl, const std::vector<std::string>& opts, int cur, auto onPick) {
-            text_.draw(target, lbl, {dx, ry + 7.0f}, 14, theme::TextSecondary, false);
-            float optW = 128.0f;
-            float ox = dx + dw - opts.size() * (optW + 8.0f) + 8.0f;
-            for (size_t i = 0; i < opts.size(); ++i) {
-                ButtonStyle::Variant v = (static_cast<int>(i) == cur) ? ButtonStyle::Variant::Primary : ButtonStyle::Variant::Ghost;
-                if (drawButton(target, text_, {{ox + i * (optW + 8.0f), ry}, {optW, 33.0f}}, opts[i],
-                               {v, IconType::None, true, 13}, nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt, isHost)) {
-                    onPick(static_cast<int>(i));
+            if (!compactModal) {
+                text_.draw(target, lbl, {dx, ry + 7.0f}, 14, theme::TextSecondary, false);
+                float optW = 128.0f;
+                float ox = dx + dw - opts.size() * (optW + 8.0f) + 8.0f;
+                for (size_t i = 0; i < opts.size(); ++i) {
+                    ButtonStyle::Variant v = (static_cast<int>(i) == cur) ? ButtonStyle::Variant::Primary : ButtonStyle::Variant::Ghost;
+                    if (drawButton(target, text_, {{ox + i * (optW + 8.0f), ry}, {optW, 33.0f}}, opts[i],
+                                   {v, IconType::None, true, 13}, nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt, isHost)) {
+                        onPick(static_cast<int>(i));
+                    }
+                }
+            } else {
+                text_.draw(target, text_.ellipsize(lbl, 12, dw, false), {dx, ry}, 12, theme::TextSecondary, false);
+                float gap = 6.0f;
+                float optW = (dw - static_cast<float>(opts.size() - 1) * gap) / static_cast<float>(opts.size());
+                for (size_t i = 0; i < opts.size(); ++i) {
+                    ButtonStyle::Variant v = (static_cast<int>(i) == cur) ? ButtonStyle::Variant::Primary : ButtonStyle::Variant::Ghost;
+                    if (drawButton(target, text_, {{dx + i * (optW + gap), ry + 17.0f}, {optW, 26.0f}}, opts[i],
+                                   {v, IconType::None, true, 11}, nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt, isHost)) {
+                        onPick(static_cast<int>(i));
+                    }
                 }
             }
         };
 
-        float rowY = dy + 38.0f;
-        const float rowStep = 40.0f;
+        float rowY = dy + 34.0f;
 
         toggleRow(rowY, tr("lobby.cfg.time_mode"), {tr("lobby.cfg.untimed"), tr("lobby.cfg.timed")},
                   lobbyDraftConfig_.timeMode == TimeMode::Timed ? 1 : 0,
@@ -1411,11 +1841,20 @@ void App::renderMultiLobby(sf::RenderTarget& target, float dt) {
                       [&](int idx) { lobbyDraftConfig_.timeSource = idx == 1 ? TimeSource::Custom : TimeSource::ByLevel; });
             rowY += rowStep;
             if (lobbyDraftConfig_.timeSource == TimeSource::Custom) {
-                text_.draw(target, tr("lobby.cfg.mmss"), {dx, rowY + 7.0f}, 14, theme::TextSecondary, false);
-                drawTextInput(target, text_, {{dx + dw - 180.0f, rowY}, {80.0f, 33.0f}}, lobbyMinInput_, "mm",
-                              mousePos_, mousePressedEdge_, mouseDown_, dt);
-                drawTextInput(target, text_, {{dx + dw - 86.0f, rowY}, {80.0f, 33.0f}}, lobbySecInput_, "ss",
-                              mousePos_, mousePressedEdge_, mouseDown_, dt);
+                if (!compactModal) {
+                    text_.draw(target, tr("lobby.cfg.mmss"), {dx, rowY + 7.0f}, 14, theme::TextSecondary, false);
+                    drawTextInput(target, text_, {{dx + dw - 180.0f, rowY}, {80.0f, 33.0f}}, lobbyMinInput_, "mm",
+                                  mousePos_, mousePressedEdge_, mouseDown_, dt);
+                    drawTextInput(target, text_, {{dx + dw - 86.0f, rowY}, {80.0f, 33.0f}}, lobbySecInput_, "ss",
+                                  mousePos_, mousePressedEdge_, mouseDown_, dt);
+                } else {
+                    text_.draw(target, text_.ellipsize(tr("lobby.cfg.mmss"), 12, dw, false), {dx, rowY}, 12, theme::TextSecondary, false);
+                    float hw = (dw - 10.0f) * 0.5f;
+                    drawTextInput(target, text_, {{dx, rowY + 17.0f}, {hw, 26.0f}}, lobbyMinInput_, "mm",
+                                  mousePos_, mousePressedEdge_, mouseDown_, dt);
+                    drawTextInput(target, text_, {{dx + hw + 10.0f, rowY + 17.0f}, {hw, 26.0f}}, lobbySecInput_, "ss",
+                                  mousePos_, mousePressedEdge_, mouseDown_, dt);
+                }
                 rowY += rowStep;
             }
             toggleRow(rowY, tr("lobby.cfg.food"), {tr("lobby.cfg.food_normal"), tr("lobby.cfg.food_special")},
@@ -1437,9 +1876,33 @@ void App::renderMultiLobby(sf::RenderTarget& target, float dt) {
         toggleRow(rowY, tr("lobby.cfg.map_level"), {tr("lobby.cfg.map_small"), tr("lobby.cfg.med"), tr("lobby.cfg.map_large")},
                   static_cast<int>(lobbyDraftConfig_.mapLevel),
                   [&](int idx) { lobbyDraftConfig_.mapLevel = static_cast<Difficulty>(idx); });
-        rowY += rowStep + 4.0f;
+        rowY += rowStep + (compactModal ? 2.0f : 4.0f);
 
-        // Option 1: Pause confirmation wait (Not set, 10s, 20s, 30s, 60s, Custom 10..180s)
+        auto drawCfgDrop = [&](float ry, const std::string& lbl, const std::string& curTxt,
+                               DropdownState& drop, bool hasCustom, TextInputState& custInp,
+                               const char* custPh, sf::FloatRect& outDropRect) {
+            if (!compactModal) {
+                float dropW = hasCustom ? 185.0f : 270.0f;
+                outDropRect = {{dx + dw - (hasCustom ? 278.0f : 270.0f), ry}, {dropW, 34.0f}};
+                text_.draw(target, lbl, {dx, ry + 7.0f}, 14, theme::TextSecondary, false);
+                drawDropdownHeader(target, text_, outDropRect, curTxt, drop, mousePos_, mousePressedEdge_);
+                if (hasCustom) {
+                    drawTextInput(target, text_, {{dx + dw - 84.0f, ry}, {84.0f, 34.0f}}, custInp,
+                                  custPh, mousePos_, mousePressedEdge_, mouseDown_, dt);
+                }
+            } else {
+                text_.draw(target, text_.ellipsize(lbl, 12, dw, false), {dx, ry}, 12, theme::TextSecondary, false);
+                float cW = hasCustom ? 78.0f : 0.0f;
+                outDropRect = {{dx, ry + 16.0f}, {hasCustom ? (dw - cW - 8.0f) : dw, 26.0f}};
+                drawDropdownHeader(target, text_, outDropRect, curTxt, drop, mousePos_, mousePressedEdge_);
+                if (hasCustom) {
+                    drawTextInput(target, text_, {{dx + dw - cW, ry + 16.0f}, {cW, 26.0f}}, custInp,
+                                  custPh, mousePos_, mousePressedEdge_, mouseDown_, dt);
+                }
+            }
+        };
+
+        // Option 1: Pause confirmation wait
         const std::vector<std::string> pauseOpts = {
             tr("common.not_set"),
             trFmt("common.seconds_fmt", {"10"}),
@@ -1455,18 +1918,12 @@ void App::renderMultiLobby(sf::RenderTarget& target, float dt) {
                 if (lobbyDraftConfig_.pauseConfirmWaitSec == pauseVals[i]) { pauseIdx = i; break; }
             }
         }
-        float pauseDropY = rowY;
-        float dropW = lobbyPauseIsCustom_ ? 185.0f : 270.0f;
-        sf::FloatRect pauseDropRect{{dx + dw - (lobbyPauseIsCustom_ ? 278.0f : 270.0f), pauseDropY}, {dropW, 34.0f}};
-        text_.draw(target, tr("lobby.cfg.pause_wait"), {dx, pauseDropY + 7.0f}, 14, theme::TextSecondary, false);
-        drawDropdownHeader(target, text_, pauseDropRect, pauseOpts[pauseIdx], lobbyPauseWaitDrop_, mousePos_, mousePressedEdge_);
-        if (lobbyPauseIsCustom_) {
-            drawTextInput(target, text_, {{dx + dw - 84.0f, pauseDropY}, {84.0f, 34.0f}}, lobbyPauseCustomInput_,
-                          "10-180", mousePos_, mousePressedEdge_, mouseDown_, dt);
-        }
+        sf::FloatRect pauseDropRect;
+        drawCfgDrop(rowY, tr("lobby.cfg.pause_wait"), pauseOpts[pauseIdx], lobbyPauseWaitDrop_,
+                    lobbyPauseIsCustom_, lobbyPauseCustomInput_, "10-180", pauseDropRect);
         rowY += rowStep;
 
-        // Option 2: Pre-game / resume delay (Not set, 3s, 5s, 10s, 15s)
+        // Option 2: Pre-game / resume delay
         const std::vector<std::string> delayOpts = {
             tr("common.not_set"),
             trFmt("common.seconds_fmt", {"3"}),
@@ -1479,13 +1936,12 @@ void App::renderMultiLobby(sf::RenderTarget& target, float dt) {
         for (int i = 0; i < 5; ++i) {
             if (lobbyDraftConfig_.startDelaySec == delayVals[i]) { delayIdx = i; break; }
         }
-        float delayDropY = rowY;
-        sf::FloatRect delayDropRect{{dx + dw - 270.0f, delayDropY}, {270.0f, 34.0f}};
-        text_.draw(target, tr("lobby.cfg.delay"), {dx, delayDropY + 7.0f}, 14, theme::TextSecondary, false);
-        drawDropdownHeader(target, text_, delayDropRect, delayOpts[delayIdx], lobbyDelayDrop_, mousePos_, mousePressedEdge_);
+        sf::FloatRect delayDropRect;
+        drawCfgDrop(rowY, tr("lobby.cfg.delay"), delayOpts[delayIdx], lobbyDelayDrop_,
+                    false, lobbyPauseCustomInput_, "", delayDropRect);
         rowY += rowStep;
 
-        // Option 3: Reconnect wait time (None, 60s, 150s, 300s, 450s, Custom 60..600s)
+        // Option 3: Reconnect wait time
         const std::vector<std::string> reconnOpts = {
             tr("common.none"),
             trFmt("common.seconds_fmt", {"60"}),
@@ -1501,36 +1957,34 @@ void App::renderMultiLobby(sf::RenderTarget& target, float dt) {
                 if (lobbyDraftConfig_.reconnectWaitSec == reconnVals[i]) { reconnIdx = i; break; }
             }
         }
-        float reconnDropY = rowY;
-        float rDropW = lobbyReconnectIsCustom_ ? 185.0f : 270.0f;
-        sf::FloatRect reconnDropRect{{dx + dw - (lobbyReconnectIsCustom_ ? 278.0f : 270.0f), reconnDropY}, {rDropW, 34.0f}};
-        text_.draw(target, tr("lobby.cfg.reconnect_wait"), {dx, reconnDropY + 7.0f}, 14, theme::TextSecondary, false);
-        drawDropdownHeader(target, text_, reconnDropRect, reconnOpts[reconnIdx], lobbyReconnectDrop_, mousePos_, mousePressedEdge_);
-        if (lobbyReconnectIsCustom_) {
-            drawTextInput(target, text_, {{dx + dw - 84.0f, reconnDropY}, {84.0f, 34.0f}}, lobbyReconnectCustomInput_,
-                          "60-600", mousePos_, mousePressedEdge_, mouseDown_, dt);
-        }
+        sf::FloatRect reconnDropRect;
+        drawCfgDrop(rowY, tr("lobby.cfg.reconnect_wait"), reconnOpts[reconnIdx], lobbyReconnectDrop_,
+                    lobbyReconnectIsCustom_, lobbyReconnectCustomInput_, "60-600", reconnDropRect);
 
         if (!lobbySettingsError_.empty()) {
-            text_.draw(target, lobbySettingsError_, {dx, dlg.position.y + dlg.size.y - 88.0f}, 13, theme::Rose, false);
+            text_.draw(target, text_.ellipsize(lobbySettingsError_, 13, dw, false),
+                       {dx, dlg.position.y + dlg.size.y - 84.0f}, 13, theme::Rose, false);
         }
 
         bool anyDropOpen = lobbyPauseWaitDrop_.open || lobbyDelayDrop_.open || lobbyReconnectDrop_.open;
-        if (drawButton(target, text_, {{dx, dlg.position.y + dlg.size.y - 58.0f}, {160.0f, 42.0f}}, tr("common.close"),
-                       {ButtonStyle::Variant::Secondary, IconType::Close, true, 15},
+        float footY = dlg.position.y + dlg.size.y - 54.0f;
+        float closeW = std::min(160.0f, (dw - 12.0f) * 0.44f);
+        float saveW = std::min(190.0f, dw - closeW - 12.0f);
+        if (drawButton(target, text_, {{dx, footY}, {closeW, 42.0f}}, tr("common.close"),
+                       {ButtonStyle::Variant::Secondary, IconType::Close, true, 14},
                        nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt, !anyDropOpen)) {
             showLobbySettingsModal_ = false;
         }
-        if (isHost && drawButton(target, text_, {{dx + dw - 190.0f, dlg.position.y + dlg.size.y - 58.0f}, {190.0f, 42.0f}}, tr("common.save_sync"),
-                                 {ButtonStyle::Variant::Primary, IconType::Check, true, 15},
+        if (isHost && drawButton(target, text_, {{dx + dw - saveW, footY}, {saveW, 42.0f}}, tr("common.save_sync"),
+                                 {ButtonStyle::Variant::Primary, IconType::Check, true, 14},
                                  nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt, !anyDropOpen)) {
             lobbySettingsError_.clear();
             if (lobbyDraftConfig_.timeMode == TimeMode::Timed && lobbyDraftConfig_.timeSource == TimeSource::Custom) {
-                int m = 0, s = 0;
-                (void)parseUnicodeInt(lobbyMinInput_.value, m);
-                (void)parseUnicodeInt(lobbySecInput_.value, s);
-                lobbyDraftConfig_.customMinutes = std::clamp(m, 0, 99);
-                lobbyDraftConfig_.customSeconds = std::clamp(s, 0, 99);
+                int minV = 0, secV = 0;
+                (void)parseUnicodeInt(lobbyMinInput_.value, minV);
+                (void)parseUnicodeInt(lobbySecInput_.value, secV);
+                lobbyDraftConfig_.customMinutes = std::clamp(minV, 0, 99);
+                lobbyDraftConfig_.customSeconds = std::clamp(secV, 0, 99);
             }
             if (lobbyPauseIsCustom_) {
                 int pw = 0;
@@ -1595,21 +2049,24 @@ void App::renderMultiLobby(sf::RenderTarget& target, float dt) {
     }
 
     if (showExitConfirmModal_) {
-        sf::RectangleShape dim({theme::kWindowW * 2.0f, theme::kWindowH * 2.0f});
-        dim.setPosition({-theme::kWindowW * 0.5f, -theme::kWindowH * 0.5f});
+        auto dr = fullDimRect(m);
+        sf::RectangleShape dim(dr.size);
+        dim.setPosition(dr.position);
         dim.setFillColor(sf::Color(5, 10, 20, 205));
         target.draw(dim);
 
-        sf::FloatRect dlg{{(theme::kWindowW - 440.0f) * 0.5f, 220.0f}, {440.0f, 210.0f}};
+        sf::FloatRect dlg = responsiveModalRect(m, 440.0f, 210.0f);
         drawRoundedRect(target, dlg, 16.0f, theme::BgSurface, theme::Rose, 1.6f);
-        text_.draw(target, tr("lobby.exit_confirm"),
-                   {dlg.position.x + 220.0f, dlg.position.y + 48.0f}, 18, theme::TextPrimary, true, TextAlign::Center);
-        if (drawButton(target, text_, {{dlg.position.x + 40.0f, dlg.position.y + 132.0f}, {165.0f, 46.0f}}, tr("common.no"),
+        text_.draw(target, text_.ellipsize(tr("lobby.exit_confirm"), 18, dlg.size.x - 40.0f, true),
+                   {dlg.position.x + dlg.size.x * 0.5f, dlg.position.y + 46.0f}, 18, theme::TextPrimary, true, TextAlign::Center);
+        float bw = std::min(165.0f, (dlg.size.x - 68.0f) * 0.5f);
+        float bxPad = (dlg.size.x - bw * 2.0f) / 3.0f;
+        if (drawButton(target, text_, {{dlg.position.x + bxPad, dlg.position.y + 132.0f}, {bw, 46.0f}}, tr("common.no"),
                        {ButtonStyle::Variant::Secondary, IconType::Close, true, 15},
                        nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
             showExitConfirmModal_ = false;
         }
-        if (drawButton(target, text_, {{dlg.position.x + 235.0f, dlg.position.y + 132.0f}, {165.0f, 46.0f}}, tr("common.yes"),
+        if (drawButton(target, text_, {{dlg.position.x + dlg.size.x - bxPad - bw, dlg.position.y + 132.0f}, {bw, 46.0f}}, tr("common.yes"),
                        {ButtonStyle::Variant::Danger, IconType::Exit, true, 15},
                        nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
             showExitConfirmModal_ = false;

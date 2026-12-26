@@ -116,13 +116,8 @@ sf::View App::computeUiView() const {
     if (screen_ == Screen::Gameplay1P || screen_ == Screen::Gameplay2P) {
         return sf::View(sf::FloatRect({0.0f, 0.0f}, {windowW_, windowH_}));
     }
-    float scale = std::min(windowW_ / theme::kWindowW, windowH_ / theme::kWindowH);
-    scale = std::max(0.35f, scale);
-    float viewW = windowW_ / scale;
-    float viewH = windowH_ / scale;
-    float left = (theme::kWindowW - viewW) * 0.5f;
-    float top = (theme::kWindowH - viewH) * 0.5f;
-    return sf::View(sf::FloatRect({left, top}, {viewW, viewH}));
+    UiViewportMetrics m = uiMetrics();
+    return sf::View(sf::FloatRect({0.0f, 0.0f}, {m.viewW, m.viewH}));
 }
 
 sf::Vector2f App::mapPixelToCurrentView(sf::Vector2i pixel) const {
@@ -149,8 +144,8 @@ static sf::Vector2u clampBridgeTargetSize(unsigned int w, unsigned int h) {
 }
 
 void App::handleResize(unsigned int w, unsigned int h) {
-    windowW_ = static_cast<float>(std::max(640u, w));
-    windowH_ = static_cast<float>(std::max(460u, h));
+    windowW_ = static_cast<float>(std::max(320u, w));
+    windowH_ = static_cast<float>(std::max(420u, h));
     if (bridge_.isRunning()) {
         auto sz = clampBridgeTargetSize(static_cast<unsigned int>(windowW_), static_cast<unsigned int>(windowH_));
         if (!bridgeTarget_.resize(sz) && (sz.x > 800u || sz.y > 520u)) {
@@ -730,12 +725,13 @@ void App::render(sf::RenderTarget& target, float dt) {
     topGlow[3] = sf::Vertex{{windowW_, windowH_ * 0.46f}, sf::Color(16, 185, 129, 0)};
     target.draw(topGlow);
 
-    // Apply responsive view (1:1 dynamic for Gameplay, aspect-aware centered for UI panels)
+    // Apply responsive view (1:1 dynamic for Gameplay, fluid viewW/viewH for UI panels)
+    UiViewportMetrics m = uiMetrics();
     sf::View activeView = computeUiView();
     target.setView(activeView);
 
     if (shouldShowLogo(screen_)) {
-        LogoRenderer::draw(target, text_, {theme::kWindowW * 0.5f, 22.0f}, animTime_, screenFade_);
+        LogoRenderer::draw(target, text_, {m.viewW * 0.5f, m.logoTop()}, animTime_, screenFade_, m.logoScale());
     }
 
     bool blockingModal = showVersionHistoryModal_ || showUpdateModal_ || showDupKeysDialog_ ||
@@ -787,21 +783,28 @@ void App::render(sf::RenderTarget& target, float dt) {
     }
 
     if (toastTimer_ > 0.0f && !toastText_.empty()) {
-        float w = std::min(560.0f, text_.measureWidth(toastText_, 14, true) + 40.0f);
-        sf::FloatRect tr{{(theme::kWindowW - w) * 0.5f, theme::kWindowH - 54.0f}, {w, 36.0f}};
+        float maxToastW = std::max(220.0f, m.viewW - m.outerMargin() * 2.0f);
+        float w = std::min({560.0f, maxToastW, text_.measureWidth(toastText_, 14, true) + 40.0f});
+        sf::FloatRect tr{{(m.viewW - w) * 0.5f, m.viewH - 54.0f}, {w, 36.0f}};
         drawRoundedRect(target, tr, 10.0f, sf::Color(19, 28, 49, 240), theme::Emerald, 1.2f);
-        text_.draw(target, toastText_, {theme::kWindowW * 0.5f, tr.position.y + 8.0f}, 14, theme::TextPrimary, true, TextAlign::Center);
+        text_.draw(target, text_.ellipsize(toastText_, 14, std::max(80.0f, w - 24.0f), true),
+                   {m.viewW * 0.5f, tr.position.y + 8.0f}, 14, theme::TextPrimary, true, TextAlign::Center);
     }
 }
 
 std::string App::buildBridgeStateJson() const {
     auto snap = p2p_.snapshot();
     auto upd = updateChecker_.snapshot();
+    UiViewportMetrics m = uiMetrics();
+    const char* devStr = m.isMobile() ? "mobile" : (m.isTablet() ? "tablet" : "desktop");
     nlohmann::json j = {
         {"screen", screenNameStr(screen_)},
         {"language", settings_.language},
         {"windowW", static_cast<int>(windowW_)},
         {"windowH", static_cast<int>(windowH_)},
+        {"viewW", static_cast<int>(m.viewW)},
+        {"viewH", static_cast<int>(m.viewH)},
+        {"deviceClass", devStr},
         {"ingameName", settings_.ingameName},
         {"targetFps", settings_.targetFps},
         {"appVersion", kAppVersion},

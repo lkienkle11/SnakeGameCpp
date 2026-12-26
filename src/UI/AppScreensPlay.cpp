@@ -1,5 +1,6 @@
 #include "UI/App.hpp"
 #include "Core/I18n.hpp"
+#include "UI/ResponsiveLayout.hpp"
 #include "UI/Theme.hpp"
 #include <SFML/Graphics/CircleShape.hpp>
 #include <SFML/Graphics/RectangleShape.hpp>
@@ -22,6 +23,7 @@ std::string formatTimeMmSs(float seconds) {
 }
 
 struct GameplayLayout {
+    float marginX = 24.0f;
     float headerTop = 12.0f;
     float headerH = 74.0f;
     sf::FloatRect boardArea;
@@ -29,16 +31,20 @@ struct GameplayLayout {
 
 GameplayLayout computeGameplayLayout(bool is2P, bool timed, float winW, float winH) {
     GameplayLayout lay;
-    lay.headerTop = 12.0f;
-    if (is2P) {
-        lay.headerH = timed ? 94.0f : 68.0f;
+    bool mobile = (winW < 600.0f);
+    lay.marginX = mobile ? 14.0f : 24.0f;
+    lay.headerTop = mobile ? 10.0f : 12.0f;
+    if (mobile) {
+        if (is2P) lay.headerH = timed ? 110.0f : 86.0f;
+        else lay.headerH = timed ? 86.0f : 62.0f;
     } else {
-        lay.headerH = timed ? 70.0f : 44.0f;
+        if (is2P) lay.headerH = timed ? 94.0f : 68.0f;
+        else lay.headerH = timed ? 70.0f : 44.0f;
     }
-    float boardTop = lay.headerTop + lay.headerH + 14.0f;
-    float bottomReserve = 54.0f; // Space for bottom-right Pause button (+ bottom-left Ping in 2P)
+    float boardTop = lay.headerTop + lay.headerH + (mobile ? 10.0f : 14.0f);
+    float bottomReserve = mobile ? 48.0f : 54.0f; // Space for bottom-right Pause button (+ bottom-left Ping in 2P)
     float boardH = std::max(140.0f, winH - boardTop - bottomReserve);
-    lay.boardArea = {{24.0f, boardTop}, {std::max(200.0f, winW - 48.0f), boardH}};
+    lay.boardArea = {{lay.marginX, boardTop}, {std::max(200.0f, winW - lay.marginX * 2.0f), boardH}};
     return lay;
 }
 
@@ -369,35 +375,47 @@ void App::drawGameplayHud(sf::RenderTarget& target,
                           bool showPing,
                           int pingMs,
                           const std::string& statusBadge) {
-    const float marginX = 24.0f;
+    const bool mobile = (windowW_ < 600.0f);
+    const float marginX = mobile ? 14.0f : 24.0f;
     const float barW = std::max(200.0f, windowW_ - marginX * 2.0f);
     sf::FloatRect barRect{{marginX, headerTop}, {barW, headerH}};
     drawRoundedRect(target, barRect, 14.0f, sf::Color(15, 23, 42, 235), theme::BorderSubtle, 1.2f);
 
     bool leftHud = (settings_.scorePosition == ScorePosition::TopLeft);
-    float padX = 18.0f;
+    float padX = mobile ? 14.0f : 18.0f;
     float scoreX = leftHud ? (barRect.position.x + padX) : (barRect.position.x + barRect.size.x - padX);
     TextAlign scoreAlign = leftHud ? TextAlign::Left : TextAlign::Right;
 
-    float ty = headerTop + 10.0f;
+    float ty = headerTop + (mobile ? 8.0f : 10.0f);
+    if (mobile && !statusBadge.empty()) {
+        std::string fitted = text_.ellipsize(statusBadge, 12, barW - padX * 2.0f, true);
+        sf::Color badgeCol = spectating2P_ ? theme::Sky : theme::TextSecondary;
+        text_.draw(target, fitted, {barRect.position.x + padX, ty}, 12, badgeCol, true, TextAlign::Left);
+        ty += 22.0f;
+    }
+
+    float maxScoreW = mobile ? (barW - padX * 2.0f) : std::max(140.0f, barW * 0.56f);
     std::string myLabel = (showOpp ? trFmt("hud.you", {std::to_string(myScore)})
                                    : trFmt("hud.score", {std::to_string(myScore)})) +
                           (myStopped ? tr("hud.stopped") : "");
-    text_.draw(target, myLabel, {scoreX, ty}, 16, toSf(settings_.scoreColor), true, scoreAlign);
-    ty += 25.0f;
+    text_.draw(target, text_.ellipsize(myLabel, mobile ? 14 : 16, maxScoreW, true),
+               {scoreX, ty}, mobile ? 14 : 16, toSf(settings_.scoreColor), true, scoreAlign);
+    ty += mobile ? 22.0f : 25.0f;
 
     if (showOpp) {
         std::string oppLabel = trFmt("hud.opp", {std::to_string(oppScore)}) +
                                (oppStopped ? tr("hud.stopped") : "");
-        text_.draw(target, oppLabel, {scoreX, ty}, 15, theme::Sky, true, scoreAlign);
-        ty += 25.0f;
+        text_.draw(target, text_.ellipsize(oppLabel, mobile ? 13 : 15, maxScoreW, true),
+                   {scoreX, ty}, mobile ? 13 : 15, theme::Sky, true, scoreAlign);
+        ty += mobile ? 21.0f : 25.0f;
     }
 
     if (timed) {
-        text_.draw(target, trFmt("hud.time", {formatTimeMmSs(remSec)}), {scoreX, ty}, 15, toSf(settings_.timerColor), true, scoreAlign);
+        text_.draw(target, trFmt("hud.time", {formatTimeMmSs(remSec)}),
+                   {scoreX, ty}, mobile ? 13 : 15, toSf(settings_.timerColor), true, scoreAlign);
     }
 
-    if (!statusBadge.empty()) {
+    if (!mobile && !statusBadge.empty()) {
         float badgeX = leftHud ? (barRect.position.x + barRect.size.x - padX) : (barRect.position.x + padX);
         TextAlign badgeAlign = leftHud ? TextAlign::Right : TextAlign::Left;
         float badgeY = headerTop + (headerH - 18.0f) * 0.5f;
@@ -407,11 +425,13 @@ void App::drawGameplayHud(sf::RenderTarget& target,
     }
 
     if (showPing) {
-        sf::FloatRect pingRect{{marginX, windowH_ - 44.0f}, {96.0f, 32.0f}};
+        float pw = mobile ? 82.0f : 96.0f;
+        float ph = mobile ? 30.0f : 32.0f;
+        sf::FloatRect pingRect{{marginX, windowH_ - (ph + 10.0f)}, {pw, ph}};
         drawRoundedRect(target, pingRect, 8.0f, sf::Color(15, 23, 42, 230), theme::BorderSubtle, 1.0f);
         text_.draw(target, std::to_string(pingMs) + " ms",
-                   {pingRect.position.x + 48.0f, pingRect.position.y + 6.0f},
-                   14, sf::Color(34, 197, 94), true, TextAlign::Center);
+                   {pingRect.position.x + pw * 0.5f, pingRect.position.y + (mobile ? 5.0f : 6.0f)},
+                   mobile ? 13 : 14, sf::Color(34, 197, 94), true, TextAlign::Center);
     }
 }
 
@@ -478,10 +498,12 @@ void App::renderGameplay1P(sf::RenderTarget& target, float dt) {
 
     // Bottom-right Pause icon button (usable during gameplay AND during 1P countdown)
     if (!engine1P_.isFinished()) {
-        const float pauseW = 148.0f;
-        sf::FloatRect pauseRect{{windowW_ - 24.0f - pauseW, windowH_ - 46.0f}, {pauseW, 36.0f}};
+        const bool mobile = (windowW_ < 600.0f);
+        const float pauseW = mobile ? 120.0f : 148.0f;
+        const float pauseH = mobile ? 32.0f : 36.0f;
+        sf::FloatRect pauseRect{{windowW_ - lay.marginX - pauseW, windowH_ - (pauseH + 8.0f)}, {pauseW, pauseH}};
         if (drawButton(target, text_, pauseRect, tr("game.pause_btn"),
-                       {ButtonStyle::Variant::Secondary, IconType::Pause, false, 14, false, paused1P_},
+                       {ButtonStyle::Variant::Secondary, IconType::Pause, false, mobile ? 13u : 14u, false, paused1P_},
                        nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt, !paused1P_)) {
             sound_.playClick();
             trigger1PPauseToggle();
@@ -530,66 +552,72 @@ void App::renderGameplay1P(sf::RenderTarget& target, float dt) {
 }
 
 void App::renderSingleResult(sf::RenderTarget& target, float dt) {
-    sf::FloatRect card{{(theme::kWindowW - 560.0f) * 0.5f, 132.0f}, {560.0f, 520.0f}};
+    UiViewportMetrics m = uiMetrics();
+    sf::FloatRect card = responsivePanelRect(m, 560.0f, m.isMobile() ? 500.0f : 520.0f, 132.0f);
     drawRoundedRect(target, card, 18.0f, theme::BgSurface, theme::BorderSubtle, 1.3f);
 
-    float x = card.position.x + 32.0f;
-    float w = card.size.x - 64.0f;
-    float y = card.position.y + 24.0f;
+    float pad = m.isMobile() ? 18.0f : 32.0f;
+    float x = card.position.x + pad;
+    float w = card.size.x - pad * 2.0f;
+    float y = card.position.y + 22.0f;
 
     bool won = (engine1P_.outcome() == GameOutcome::Won);
     std::string heading = won ? tr("result.win")
                               : (engine1P_.outcome() == GameOutcome::Timeout ? tr("result.timeout") : tr("result.gameover"));
-    text_.draw(target, heading, {x + w * 0.5f, y}, 26,
-               won ? theme::EmeraldBright : theme::RoseSoft, true, TextAlign::Center);
+    text_.draw(target, text_.ellipsize(heading, m.isMobile() ? 22 : 26, w, true), {x + w * 0.5f, y},
+               m.isMobile() ? 22 : 26, won ? theme::EmeraldBright : theme::RoseSoft, true, TextAlign::Center);
 
     std::string scoreTitle = won ? trFmt("result.max_score", {std::to_string(last1PRank_.playerScore)})
                                  : trFmt("result.your_score", {std::to_string(last1PRank_.playerScore)});
-    text_.draw(target, scoreTitle, {x + w * 0.5f, y + 40.0f}, 18, theme::Gold, true, TextAlign::Center);
+    text_.draw(target, text_.ellipsize(scoreTitle, m.isMobile() ? 16 : 18, w, true), {x + w * 0.5f, y + 38.0f},
+               m.isMobile() ? 16 : 18, theme::Gold, true, TextAlign::Center);
 
-    text_.draw(target, tr("result.top5"), {x, y + 84.0f}, 14, theme::TextSecondary, true);
+    text_.draw(target, tr("result.top5"), {x, y + 78.0f}, 14, theme::TextSecondary, true);
 
-    float ry = y + 114.0f;
+    float rowH = m.isMobile() ? 36.0f : 40.0f;
+    float rowStep = m.isMobile() ? 42.0f : 48.0f;
+    float ry = y + 106.0f;
     for (size_t i = 0; i < last1PRank_.top5.size(); ++i) {
         int rankNum = static_cast<int>(i + 1);
         bool isCurrent = (last1PRank_.inTop5 && rankNum == last1PRank_.playerRank);
-        sf::FloatRect row{{x, ry}, {w, 40.0f}};
+        sf::FloatRect row{{x, ry}, {w, rowH}};
         drawRoundedRect(target, row, 10.0f,
                         isCurrent ? sf::Color(16, 185, 129, 52) : theme::BgInput,
                         isCurrent ? theme::Emerald : theme::BorderSubtle,
                         isCurrent ? 1.6f : 1.0f);
         std::string leftTxt = std::to_string(rankNum) + "   " + last1PRank_.top5[i].playerName;
-        text_.draw(target, text_.ellipsize(leftTxt, 15, w - 120.0f, isCurrent),
-                   {row.position.x + 16.0f, ry + 10.0f}, 15,
+        text_.draw(target, text_.ellipsize(leftTxt, 15, std::max(80.0f, w - 104.0f), isCurrent),
+                   {row.position.x + 14.0f, ry + (rowH - 18.0f) * 0.45f}, 15,
                    isCurrent ? theme::EmeraldBright : theme::TextPrimary, isCurrent);
         text_.draw(target, std::to_string(last1PRank_.top5[i].score),
-                   {row.position.x + w - 16.0f, ry + 10.0f}, 15,
+                   {row.position.x + w - 14.0f, ry + (rowH - 18.0f) * 0.45f}, 15,
                    isCurrent ? theme::EmeraldBright : theme::TextPrimary, true, TextAlign::Right);
-        ry += 48.0f;
+        ry += rowStep;
     }
 
     if (!last1PRank_.inTop5) {
-        text_.draw(target, "...", {x + w * 0.5f, ry - 4.0f}, 18, theme::TextMuted, true, TextAlign::Center);
-        ry += 24.0f;
-        sf::FloatRect row{{x, ry}, {w, 40.0f}};
+        text_.draw(target, "...", {x + w * 0.5f, ry - 6.0f}, 18, theme::TextMuted, true, TextAlign::Center);
+        ry += 22.0f;
+        sf::FloatRect row{{x, ry}, {w, rowH}};
         drawRoundedRect(target, row, 10.0f, sf::Color(16, 185, 129, 52), theme::Emerald, 1.6f);
         std::string rankPrefix = (last1PRank_.playerRank > 0) ? std::to_string(last1PRank_.playerRank) : "-";
         std::string leftTxt = rankPrefix + "   " + settings_.ingameName;
-        text_.draw(target, text_.ellipsize(leftTxt, 15, w - 120.0f, true),
-                   {row.position.x + 16.0f, ry + 10.0f}, 15, theme::EmeraldBright, true);
+        text_.draw(target, text_.ellipsize(leftTxt, 15, std::max(80.0f, w - 104.0f), true),
+                   {row.position.x + 14.0f, ry + (rowH - 18.0f) * 0.45f}, 15, theme::EmeraldBright, true);
         text_.draw(target, std::to_string(last1PRank_.playerScore),
-                   {row.position.x + w - 16.0f, ry + 10.0f}, 15, theme::EmeraldBright, true, TextAlign::Right);
+                   {row.position.x + w - 14.0f, ry + (rowH - 18.0f) * 0.45f}, 15, theme::EmeraldBright, true, TextAlign::Right);
     }
 
-    float btnY = card.position.y + card.size.y - 62.0f;
-    if (drawButton(target, text_, {{x, btnY}, {210.0f, 46.0f}}, tr("result.replay"),
-                   {ButtonStyle::Variant::Primary, IconType::Play, true, 15},
+    float btnY = card.position.y + card.size.y - 60.0f;
+    float btnW = std::min(210.0f, (w - 12.0f) * 0.5f);
+    if (drawButton(target, text_, {{x, btnY}, {btnW, 46.0f}}, tr("result.replay"),
+                   {ButtonStyle::Variant::Primary, IconType::Play, true, m.isMobile() ? 14u : 15u},
                    nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
         pending1PConfig_.seed = 0;
         startSinglePlayerMatch();
     }
-    if (drawButton(target, text_, {{x + w - 210.0f, btnY}, {210.0f, 46.0f}}, tr("result.main_menu"),
-                   {ButtonStyle::Variant::Secondary, IconType::Back, true, 15},
+    if (drawButton(target, text_, {{x + w - btnW, btnY}, {btnW, 46.0f}}, tr("result.main_menu"),
+                   {ButtonStyle::Variant::Secondary, IconType::Back, true, m.isMobile() ? 14u : 15u},
                    nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt)) {
         switchScreen(Screen::MainMenu);
     }
@@ -693,8 +721,10 @@ void App::renderGameplay2P(sf::RenderTarget& target, float dt) {
 
     // Bottom-right Pause button (+ pending pause request indicator)
     if (isInMatch && !myDone && !spectating2P_) {
-        const float pauseW = 148.0f;
-        sf::FloatRect pauseRect{{windowW_ - 24.0f - pauseW, windowH_ - 46.0f}, {pauseW, 36.0f}};
+        const bool mobile = (windowW_ < 600.0f);
+        const float pauseW = mobile ? 120.0f : 148.0f;
+        const float pauseH = mobile ? 32.0f : 36.0f;
+        sf::FloatRect pauseRect{{windowW_ - lay.marginX - pauseW, windowH_ - (pauseH + 8.0f)}, {pauseW, pauseH}};
         bool litUp = (snap.pausePhase == P2PPausePhase::WaitingConfirm &&
                       (snap.pauseRequestedByMe || snap.pauseRequestedByOpp));
         if (snap.pausePhase == P2PPausePhase::WaitingConfirm) {
@@ -702,12 +732,20 @@ void App::renderGameplay2P(sf::RenderTarget& target, float dt) {
             std::string note = snap.pauseRequestedByOpp
                                    ? trFmt("game.pause_opp_req", {snap.opponentName, std::to_string(remSec)})
                                    : trFmt("game.pause_wait_opp", {snap.opponentName, std::to_string(remSec)});
-            text_.draw(target, note, {pauseRect.position.x - 14.0f, pauseRect.position.y + 8.0f},
-                       13, theme::Gold, true, TextAlign::Right);
+            if (windowW_ >= 680.0f) {
+                float maxNoteW = std::max(120.0f, pauseRect.position.x - (lay.marginX + 120.0f));
+                text_.draw(target, text_.ellipsize(note, 13, maxNoteW, true),
+                           {pauseRect.position.x - 14.0f, pauseRect.position.y + 8.0f},
+                           13, theme::Gold, true, TextAlign::Right);
+            } else {
+                text_.draw(target, text_.ellipsize(note, 12, windowW_ - lay.marginX * 2.0f, true),
+                           {windowW_ - lay.marginX, pauseRect.position.y - 20.0f},
+                           12, theme::Gold, true, TextAlign::Right);
+            }
         }
         bool canClickPause = !isPaused2P && delay2PRemaining_ <= 0.0f;
         if (drawButton(target, text_, pauseRect, tr("game.pause_btn"),
-                       {ButtonStyle::Variant::Secondary, IconType::Pause, false, 14, false, litUp},
+                       {ButtonStyle::Variant::Secondary, IconType::Pause, false, mobile ? 13u : 14u, false, litUp},
                        nextBtn(), mousePos_, mousePressedEdge_, mouseDown_, dt, canClickPause)) {
             sound_.playClick();
             trigger2PPauseAction();
@@ -894,13 +932,15 @@ void App::renderGameplay2P(sf::RenderTarget& target, float dt) {
         sf::FloatRect box{{(windowW_ - boxW) * 0.5f, (windowH_ - 300.0f) * 0.5f}, {boxW, 300.0f}};
         drawRoundedRect(target, box, 18.0f, theme::BgSurface, theme::Emerald, 1.8f);
 
-        text_.draw(target, p2pWinnerBanner_, {box.position.x + boxW * 0.5f, box.position.y + 52.0f},
-                   22, theme::EmeraldBright, true, TextAlign::Center);
+        text_.draw(target, text_.ellipsize(p2pWinnerBanner_, windowW_ < 600.0f ? 18 : 22, boxW - 36.0f, true),
+                   {box.position.x + boxW * 0.5f, box.position.y + 52.0f},
+                   windowW_ < 600.0f ? 18 : 22, theme::EmeraldBright, true, TextAlign::Center);
 
-        float loseW = std::min(320.0f, boxW - 60.0f);
+        float loseW = std::min(320.0f, boxW - 44.0f);
         sf::FloatRect loseBox{{box.position.x + (boxW - loseW) * 0.5f, box.position.y + 118.0f}, {loseW, 44.0f}};
         drawRoundedRect(target, loseBox, 10.0f, theme::BgInput, theme::BorderSubtle, 1.0f);
-        text_.draw(target, p2pLoserSummary_, {box.position.x + boxW * 0.5f, loseBox.position.y + 12.0f},
+        text_.draw(target, text_.ellipsize(p2pLoserSummary_, 14, loseW - 20.0f, false),
+                   {box.position.x + boxW * 0.5f, loseBox.position.y + 12.0f},
                    14, theme::TextSecondary, false, TextAlign::Center);
 
         float btnW = std::min(240.0f, boxW - 60.0f);
