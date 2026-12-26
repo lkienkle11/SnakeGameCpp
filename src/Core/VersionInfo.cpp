@@ -4,29 +4,62 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 
 #ifdef _WIN32
+#include <windows.h>
 #include <winhttp.h>
 #ifndef WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2
 #define WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 0x00000800
 #endif
 #else
 #include <cstdio>
+#include <sys/wait.h>
+#include <unistd.h>
 #endif
 
 namespace snake {
 
 namespace {
 
+namespace fs = std::filesystem;
+
+std::string stripLeadingV(const std::string& v) {
+    if (!v.empty() && (v[0] == 'v' || v[0] == 'V')) return v.substr(1);
+    return v;
+}
+
+std::string shellSingleQuote(const std::string& s) {
+    std::string out = "'";
+    for (char c : s) {
+        if (c == '\'') out += "'\\''";
+        else out.push_back(c);
+    }
+    out.push_back('\'');
+    return out;
+}
+
 std::vector<VersionEntry> builtinVersionHistory(const std::string& lang) {
     bool isEn = (lang == "en");
     if (isEn) {
         return {
+            {
+                "2.1.0",
+                "2026-12-26",
+                "Version 2.1.0 - In-App Auto-Updater, Data Migration & 2P Version Guard",
+                {
+                    "Update Now downloads, installs, replaces the old app, and relaunches in-app instead of opening GitHub in a browser.",
+                    "Preserves all existing user data (setting.json, scores_1p.json, online_history.json, session_1p.json) and runs automatic schema migration.",
+                    "Added strict 2P version matching on LAN: players on different app versions are blocked with a clear update prompt.",
+                    "Cleaned markdown formatting in the Update Available modal preview."
+                }
+            },
             {
                 "2.0.0",
                 "2026-12-26",
@@ -88,6 +121,17 @@ std::vector<VersionEntry> builtinVersionHistory(const std::string& lang) {
         };
     }
     return {
+        {
+            "2.1.0",
+            "2026-12-26",
+            "Phiên bản 2.1.0 - Tự động tải & cài đặt cập nhật, Migrate Data & Chặn lệch version 2P",
+            {
+                "Bấm Cập nhật ngay sẽ tự tải gói mới, cài đặt/thay thế bản cũ và khởi động lại trực tiếp trong app (không mở trình duyệt GitHub).",
+                "Giữ nguyên toàn bộ dữ liệu cũ (setting.json, scores_1p.json, online_history.json, session_1p.json) và tự động migrate schema khi nâng cấp.",
+                "Chế độ 2P kiểm tra phiên bản app giữa chủ phòng và người chơi: khác version sẽ không vào được phòng và nhắc cập nhật.",
+                "Làm sạch định dạng Markdown trong hộp thoại thông báo cập nhật mới."
+            }
+        },
         {
             "2.0.0",
             "2026-12-26",
@@ -236,9 +280,18 @@ std::wstring toWide(const std::string& s) {
     return w;
 }
 
+std::string toUtf8(const std::wstring& w) {
+    if (w.empty()) return {};
+    int needed = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+    if (needed <= 0) return {};
+    std::string s(needed, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), static_cast<int>(w.size()), s.data(), needed, nullptr, nullptr);
+    return s;
+}
+
 std::string fetchHttpsWinHttp(const std::string& host, int port, const std::string& path) {
     std::string body;
-    HINTERNET hSession = WinHttpOpen(L"SnakeArena/1.1",
+    HINTERNET hSession = WinHttpOpen(L"SnakeArena/2.1",
                                      WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                                      WINHTTP_NO_PROXY_NAME,
                                      WINHTTP_NO_PROXY_BYPASS, 0);
@@ -289,7 +342,7 @@ std::string fetchHttpsWinHttp(const std::string& host, int port, const std::stri
 
 std::string fetchHttpsWinHttpRedirectLocation(const std::string& host, int port, const std::string& path) {
     std::string location;
-    HINTERNET hSession = WinHttpOpen(L"SnakeArena/1.3",
+    HINTERNET hSession = WinHttpOpen(L"SnakeArena/2.1",
                                      WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                                      WINHTTP_NO_PROXY_NAME,
                                      WINHTTP_NO_PROXY_BYPASS, 0);
@@ -335,6 +388,91 @@ std::string fetchHttpsWinHttpRedirectLocation(const std::string& host, int port,
     WinHttpCloseHandle(hSession);
     return location;
 }
+
+bool downloadHttpsWinHttpToFile(const std::string& url,
+                                const std::string& destPath,
+                                uint64_t expectedBytes,
+                                const std::function<void(uint64_t, uint64_t)>& onProgress,
+                                std::string* outError) {
+    bool isHttps = false;
+    std::string host, path;
+    int port = 443;
+    if (!parseHttpHostPortPath(url, isHttps, host, port, path) || !isHttps) {
+        if (outError) *outError = "Invalid HTTPS URL";
+        return false;
+    }
+
+    HINTERNET hSession = WinHttpOpen(L"SnakeArena/2.1",
+                                     WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                                     WINHTTP_NO_PROXY_NAME,
+                                     WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!hSession) {
+        if (outError) *outError = "WinHttpOpen failed";
+        return false;
+    }
+
+    DWORD tls = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
+    WinHttpSetOption(hSession, WINHTTP_OPTION_SECURE_PROTOCOLS, &tls, sizeof(tls));
+    WinHttpSetTimeouts(hSession, 5000, 5000, 30000, 60000);
+
+    bool success = false;
+    HINTERNET hConnect = WinHttpConnect(hSession, toWide(host).c_str(), static_cast<INTERNET_PORT>(port), 0);
+    if (hConnect) {
+        HINTERNET hRequest = WinHttpOpenRequest(hConnect, L"GET", toWide(path).c_str(),
+                                                nullptr, WINHTTP_NO_REFERER,
+                                                WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                                WINHTTP_FLAG_SECURE);
+        if (hRequest) {
+            DWORD redirPolicy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
+            WinHttpSetOption(hRequest, WINHTTP_OPTION_REDIRECT_POLICY, &redirPolicy, sizeof(redirPolicy));
+            if (WinHttpSendRequest(hRequest, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+                WinHttpReceiveResponse(hRequest, nullptr)) {
+                DWORD status = 0;
+                DWORD sz = sizeof(status);
+                WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                                    WINHTTP_HEADER_NAME_BY_INDEX, &status, &sz, WINHTTP_NO_HEADER_INDEX);
+                if (status >= 200 && status < 300) {
+                    uint64_t total = expectedBytes;
+                    DWORD clBuf = 0, clSz = sizeof(clBuf);
+                    if (WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER,
+                                            WINHTTP_HEADER_NAME_BY_INDEX, &clBuf, &clSz, WINHTTP_NO_HEADER_INDEX) &&
+                        clBuf > 0) {
+                        total = clBuf;
+                    }
+                    std::ofstream out(destPath, std::ios::binary);
+                    if (out.is_open()) {
+                        uint64_t downloaded = 0;
+                        DWORD avail = 0;
+                        bool writeOk = true;
+                        while (WinHttpQueryDataAvailable(hRequest, &avail) && avail > 0) {
+                            std::vector<char> buf(avail);
+                            DWORD read = 0;
+                            if (WinHttpReadData(hRequest, buf.data(), avail, &read) && read > 0) {
+                                out.write(buf.data(), static_cast<std::streamsize>(read));
+                                if (!out.good()) { writeOk = false; break; }
+                                downloaded += read;
+                                if (onProgress) onProgress(downloaded, total);
+                            } else {
+                                break;
+                            }
+                        }
+                        out.close();
+                        success = writeOk && downloaded > 0;
+                    }
+                } else if (outError) {
+                    *outError = "HTTP " + std::to_string(status);
+                }
+            }
+            WinHttpCloseHandle(hRequest);
+        }
+        WinHttpCloseHandle(hConnect);
+    }
+    WinHttpCloseHandle(hSession);
+    if (!success && outError && outError->empty()) {
+        *outError = "Failed to download update package";
+    }
+    return success;
+}
 #else
 std::string runShellCapture(const std::string& cmd) {
     std::string out;
@@ -348,6 +486,179 @@ std::string runShellCapture(const std::string& cmd) {
     return out;
 }
 #endif
+
+bool launchPlatformInstallerAndRelaunch(const std::string& packagePath,
+                                        const std::string& assetName,
+                                        const std::string& currentExePath,
+                                        std::string* outError) {
+#ifdef _WIN32
+    wchar_t exeBuf[MAX_PATH] = {};
+    std::string exePathStr = currentExePath;
+    if (exePathStr.empty()) {
+        DWORD n = GetModuleFileNameW(nullptr, exeBuf, MAX_PATH);
+        if (n > 0) exePathStr = toUtf8(std::wstring(exeBuf, n));
+    }
+    std::error_code ec;
+    fs::path exeP = exePathStr.empty() ? fs::current_path() / "SnakeGame.exe" : fs::path(exePathStr);
+    fs::path exeDir = exeP.parent_path();
+    std::string dirStr = exeDir.string();
+    std::string relaunchExe = (exeDir / "SnakeGame.exe").string();
+    std::string batPath = (fs::path(packagePath).parent_path() / "apply_snake_update.bat").string();
+    DWORD pid = GetCurrentProcessId();
+
+    bool isZip = assetName.size() >= 4 && assetName.substr(assetName.size() - 4) == ".zip";
+    {
+        std::ofstream bat(batPath);
+        if (!bat.is_open()) {
+            if (outError) *outError = "Failed to create Windows updater script";
+            return false;
+        }
+        bat << "@echo off\r\n";
+        bat << "setlocal\r\n";
+        bat << ":waitloop\r\n";
+        bat << "tasklist /FI \"PID eq " << pid << "\" 2>NUL | find /I \"" << pid << "\" >NUL\r\n";
+        bat << "if not errorlevel 1 (\r\n";
+        bat << "  timeout /t 1 /nobreak >NUL\r\n";
+        bat << "  goto waitloop\r\n";
+        bat << ")\r\n";
+        if (isZip) {
+            bat << "powershell -NoProfile -ExecutionPolicy Bypass -Command \"Expand-Archive -LiteralPath '"
+                << packagePath << "' -DestinationPath '" << dirStr << "' -Force\"\r\n";
+        } else {
+            bat << "\"" << packagePath << "\" /SILENT /SUPPRESSMSGBOXES /CLOSEAPPLICATIONS /NORESTART /DIR=\""
+                << dirStr << "\"\r\n";
+        }
+        bat << "if exist \"" << relaunchExe << "\" start \"\" \"" << relaunchExe << "\"\r\n";
+        bat << "del /f /q \"" << packagePath << "\" >NUL 2>&1\r\n";
+        bat << "del /f /q \"%~f0\" >NUL 2>&1\r\n";
+    }
+
+    std::wstring cmdW = toWide("cmd.exe /c \"" + batPath + "\"");
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, cmdW.data(), nullptr, nullptr, FALSE,
+                        CREATE_NO_WINDOW | DETACHED_PROCESS, nullptr, nullptr, &si, &pi)) {
+        if (outError) *outError = "Failed to start Windows updater process";
+        return false;
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+
+#elif defined(__APPLE__)
+    (void)assetName;
+    std::string stageDir = fs::path(packagePath).parent_path().string();
+    std::string mountPoint = stageDir + "/mnt";
+    std::error_code ec;
+    fs::create_directories(mountPoint, ec);
+
+    std::string attachCmd = "hdiutil attach -nobrowse -readonly -mountpoint " +
+                            shellSingleQuote(mountPoint) + " " + shellSingleQuote(packagePath) + " >/dev/null 2>&1";
+    if (std::system(attachCmd.c_str()) != 0) {
+        if (outError) *outError = "Failed to mount macOS update DMG";
+        return false;
+    }
+
+    std::string srcApp = mountPoint + "/Snake Arena.app";
+    if (!fs::exists(srcApp + "/Contents/MacOS/SnakeArena", ec)) {
+        std::system(("hdiutil detach " + shellSingleQuote(mountPoint) + " -force >/dev/null 2>&1").c_str());
+        if (outError) *outError = "Updated Snake Arena.app missing inside DMG";
+        return false;
+    }
+
+    std::string targetApp = "/Applications/Snake Arena.app";
+    if (!currentExePath.empty()) {
+        size_t pos = currentExePath.find(".app/Contents/");
+        if (pos != std::string::npos) {
+            targetApp = currentExePath.substr(0, pos + 4);
+        }
+    }
+
+    std::string scriptPath = stageDir + "/apply_snake_update.sh";
+    long pid = static_cast<long>(getpid());
+    {
+        std::ofstream sh(scriptPath);
+        if (!sh.is_open()) {
+            std::system(("hdiutil detach " + shellSingleQuote(mountPoint) + " -force >/dev/null 2>&1").c_str());
+            if (outError) *outError = "Failed to create macOS updater script";
+            return false;
+        }
+        sh << "#!/bin/sh\n";
+        sh << "PID=" << pid << "\n";
+        sh << "TRIES=0\n";
+        sh << "while kill -0 \"$PID\" 2>/dev/null && [ $TRIES -lt 75 ]; do\n";
+        sh << "  sleep 0.2\n";
+        sh << "  TRIES=$((TRIES + 1))\n";
+        sh << "done\n";
+        sh << "SRC=" << shellSingleQuote(srcApp) << "\n";
+        sh << "DST=" << shellSingleQuote(targetApp) << "\n";
+        sh << "BAK=" << shellSingleQuote(targetApp + ".old") << "\n";
+        sh << "MNT=" << shellSingleQuote(mountPoint) << "\n";
+        sh << "STAGE=" << shellSingleQuote(stageDir) << "\n";
+        sh << "rm -rf \"$BAK\"\n";
+        sh << "if [ -e \"$DST\" ]; then mv \"$DST\" \"$BAK\"; fi\n";
+        sh << "if ditto \"$SRC\" \"$DST\"; then\n";
+        sh << "  rm -rf \"$BAK\"\n";
+        sh << "  xattr -cr \"$DST\" 2>/dev/null || true\n";
+        sh << "else\n";
+        sh << "  rm -rf \"$DST\"\n";
+        sh << "  if [ -e \"$BAK\" ]; then mv \"$BAK\" \"$DST\"; fi\n";
+        sh << "fi\n";
+        sh << "hdiutil detach \"$MNT\" -force >/dev/null 2>&1 || true\n";
+        sh << "rm -rf \"$STAGE\"\n";
+        sh << "open -n \"$DST\" >/dev/null 2>&1 &\n";
+    }
+    std::string launchCmd = "chmod +x " + shellSingleQuote(scriptPath) +
+                            " && nohup /bin/sh " + shellSingleQuote(scriptPath) + " >/dev/null 2>&1 &";
+    if (std::system(launchCmd.c_str()) != 0) {
+        if (outError) *outError = "Failed to launch macOS updater script";
+        return false;
+    }
+    return true;
+
+#else
+    (void)assetName;
+    (void)currentExePath;
+    std::string stageDir = fs::path(packagePath).parent_path().string();
+    std::string scriptPath = stageDir + "/apply_snake_update.sh";
+    long pid = static_cast<long>(getpid());
+    {
+        std::ofstream sh(scriptPath);
+        if (!sh.is_open()) {
+            if (outError) *outError = "Failed to create Linux updater script";
+            return false;
+        }
+        sh << "#!/bin/sh\n";
+        sh << "PID=" << pid << "\n";
+        sh << "TRIES=0\n";
+        sh << "while kill -0 \"$PID\" 2>/dev/null && [ $TRIES -lt 75 ]; do\n";
+        sh << "  sleep 0.2\n";
+        sh << "  TRIES=$((TRIES + 1))\n";
+        sh << "done\n";
+        sh << "DEB=" << shellSingleQuote(packagePath) << "\n";
+        sh << "STAGE=" << shellSingleQuote(stageDir) << "\n";
+        sh << "if command -v pkexec >/dev/null 2>&1; then\n";
+        sh << "  pkexec apt-get install -y \"$DEB\" || pkexec dpkg -i \"$DEB\" || true\n";
+        sh << "else\n";
+        sh << "  sudo -n apt-get install -y \"$DEB\" || sudo -n dpkg -i \"$DEB\" || true\n";
+        sh << "fi\n";
+        sh << "rm -rf \"$STAGE\"\n";
+        sh << "if command -v snake-arena >/dev/null 2>&1; then\n";
+        sh << "  nohup snake-arena >/dev/null 2>&1 &\n";
+        sh << "fi\n";
+    }
+    std::string launchCmd = "chmod +x " + shellSingleQuote(scriptPath) +
+                            " && nohup /bin/sh " + shellSingleQuote(scriptPath) + " >/dev/null 2>&1 &";
+    if (std::system(launchCmd.c_str()) != 0) {
+        if (outError) *outError = "Failed to launch Linux updater script";
+        return false;
+    }
+    return true;
+#endif
+}
 
 } // namespace
 
@@ -438,6 +749,90 @@ static std::string safeJsonStr(const nlohmann::json& j, const char* key, const s
     return def;
 }
 
+std::vector<ReleaseAsset> synthesizeReleaseAssets(const std::string& tag) {
+    if (tag.empty()) return {};
+    std::string t = (tag[0] == 'v' || tag[0] == 'V') ? tag : ("v" + tag);
+    std::string v = stripLeadingV(t);
+    std::string base = std::string(kGithubRepoUrl) + "/releases/download/" + t + "/";
+    return {
+        {"SnakeArena-" + v + "-win64-setup.exe", base + "SnakeArena-" + v + "-win64-setup.exe", 0},
+        {"SnakeArena-" + v + "-win64-portable.zip", base + "SnakeArena-" + v + "-win64-portable.zip", 0},
+        {"SnakeArena-" + v + "-macos-x86_64.dmg", base + "SnakeArena-" + v + "-macos-x86_64.dmg", 0},
+        {"SnakeArena-" + v + "-linux-amd64.deb", base + "SnakeArena-" + v + "-linux-amd64.deb", 0},
+    };
+}
+
+ReleaseAsset selectPlatformUpdateAsset(const std::vector<ReleaseAsset>& assets,
+                                       const std::string& latestVersion,
+                                       bool preferWindowsPortable) {
+    const std::vector<ReleaseAsset> pool =
+        assets.empty() ? synthesizeReleaseAssets(latestVersion) : assets;
+
+    auto findByTokens = [&](const std::vector<const char*>& mustContain) -> std::optional<ReleaseAsset> {
+        for (const auto& a : pool) {
+            bool ok = true;
+            for (const char* tok : mustContain) {
+                if (a.name.find(tok) == std::string::npos) { ok = false; break; }
+            }
+            if (ok && !a.downloadUrl.empty()) return a;
+        }
+        return std::nullopt;
+    };
+
+#if defined(_WIN32)
+    if (preferWindowsPortable) {
+        if (auto r = findByTokens({"win64-portable.zip"})) return *r;
+    }
+    if (auto r = findByTokens({"win64-setup.exe"})) return *r;
+    if (auto r = findByTokens({"win64-portable.zip"})) return *r;
+#elif defined(__APPLE__)
+    (void)preferWindowsPortable;
+    if (auto r = findByTokens({"macos", ".dmg"})) return *r;
+#else
+    (void)preferWindowsPortable;
+#if defined(__aarch64__) || defined(_M_ARM64)
+    if (auto r = findByTokens({"linux-arm64", ".deb"})) return *r;
+#else
+    if (auto r = findByTokens({"linux-amd64", ".deb"})) return *r;
+#endif
+    if (auto r = findByTokens({"linux", ".deb"})) return *r;
+#endif
+    return ReleaseAsset{};
+}
+
+std::string cleanReleaseNotesForUi(const std::string& raw) {
+    if (raw.empty()) return "";
+    std::istringstream iss(raw);
+    std::string line;
+    std::vector<std::string> cleaned;
+    while (std::getline(iss, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        size_t pos = 0;
+        while (pos < line.size() && (line[pos] == ' ' || line[pos] == '#')) ++pos;
+        std::string s = line.substr(pos);
+        if (s.rfind("- ", 0) == 0 || s.rfind("* ", 0) == 0) {
+            s = "• " + s.substr(2);
+        }
+        std::string noMd;
+        noMd.reserve(s.size());
+        for (size_t i = 0; i < s.size(); ++i) {
+            if (s[i] == '*' && i + 1 < s.size() && s[i + 1] == '*') {
+                ++i;
+                continue;
+            }
+            if (s[i] == '`') continue;
+            noMd.push_back(s[i]);
+        }
+        if (!noMd.empty()) cleaned.push_back(noMd);
+    }
+    std::string out;
+    for (size_t i = 0; i < cleaned.size(); ++i) {
+        if (i > 0) out += "  ";
+        out += cleaned[i];
+    }
+    return out;
+}
+
 UpdateCheckResult parseGitHubReleaseJson(const std::string& jsonStr,
                                          const std::string& currentVersion) {
     UpdateCheckResult res;
@@ -466,6 +861,25 @@ UpdateCheckResult parseGitHubReleaseJson(const std::string& jsonStr,
         res.releaseNotes = safeJsonStr(j, "body", "");
         res.releaseUrl = safeJsonStr(j, "html_url", std::string(kGithubReleasesUrl));
         if (res.releaseUrl.empty()) res.releaseUrl = kGithubReleasesUrl;
+
+        if (j.contains("assets") && j["assets"].is_array()) {
+            for (const auto& a : j["assets"]) {
+                if (!a.is_object()) continue;
+                ReleaseAsset ra;
+                ra.name = safeJsonStr(a, "name");
+                ra.downloadUrl = safeJsonStr(a, "browser_download_url");
+                if (a.contains("size") && a["size"].is_number_unsigned()) {
+                    ra.sizeBytes = a["size"].get<uint64_t>();
+                }
+                if (!ra.name.empty() && !ra.downloadUrl.empty()) {
+                    res.assets.push_back(std::move(ra));
+                }
+            }
+        }
+        if (res.assets.empty()) {
+            res.assets = synthesizeReleaseAssets(res.latestVersion);
+        }
+
         res.updateAvailable = (compareSemver(remoteSv, curSv) > 0);
         return res;
     } catch (...) {
@@ -501,6 +915,7 @@ UpdateCheckResult parseReleaseRedirectUrl(const std::string& redirectUrl,
     res.latestVersion = (tag[0] == 'v' || tag[0] == 'V') ? tag : ("v" + tag);
     res.releaseName = "Snake Arena " + res.latestVersion;
     res.releaseUrl = redirectUrl;
+    res.assets = synthesizeReleaseAssets(res.latestVersion);
     res.updateAvailable = (compareSemver(remoteSv, curSv) > 0);
     return res;
 }
@@ -540,17 +955,114 @@ UpdateCheckResult parseGitLsRemoteTags(const std::string& lsRemoteOut,
     }
     res.latestVersion = bestTag;
     res.releaseName = "Snake Arena " + bestTag;
+    res.assets = synthesizeReleaseAssets(bestTag);
     res.updateAvailable = (compareSemver(bestSv, curSv) > 0);
     return res;
 }
 
+bool downloadUrlToFile(const std::string& url,
+                       const std::string& destPath,
+                       uint64_t expectedBytes,
+                       const std::function<void(uint64_t, uint64_t)>& onProgress,
+                       std::string* outError) {
+    bool isHttps = false;
+    std::string host, path;
+    int port = 80;
+    if (!parseHttpHostPortPath(url, isHttps, host, port, path)) {
+        if (outError) *outError = "Invalid download URL";
+        return false;
+    }
+
+    std::error_code ec;
+    fs::create_directories(fs::path(destPath).parent_path(), ec);
+
+    if (!isHttps) {
+        httplib::Client cli(host, port);
+        cli.set_follow_location(true);
+        cli.set_connection_timeout(5, 0);
+        cli.set_read_timeout(60, 0);
+
+        std::ofstream out(destPath, std::ios::binary);
+        if (!out.is_open()) {
+            if (outError) *outError = "Cannot open destination file";
+            return false;
+        }
+        uint64_t downloaded = 0;
+        uint64_t total = expectedBytes;
+        auto res = cli.Get(
+            path,
+            [&](const httplib::Response& resp) {
+                if (resp.has_header("Content-Length")) {
+                    try {
+                        uint64_t cl = std::stoull(resp.get_header_value("Content-Length"));
+                        if (cl > 0) total = cl;
+                    } catch (...) {
+                    }
+                }
+                return resp.status >= 200 && resp.status < 300;
+            },
+            [&](const char* data, size_t len) {
+                out.write(data, static_cast<std::streamsize>(len));
+                if (!out.good()) return false;
+                downloaded += len;
+                if (onProgress) onProgress(downloaded, total);
+                return true;
+            });
+        out.close();
+        if (!res || res->status < 200 || res->status >= 300 || downloaded == 0) {
+            if (outError) {
+                *outError = res ? ("HTTP " + std::to_string(res->status)) : "HTTP download failed";
+            }
+            return false;
+        }
+        return true;
+    }
+
+#ifdef _WIN32
+    return downloadHttpsWinHttpToFile(url, destPath, expectedBytes, onProgress, outError);
+#else
+    std::atomic<bool> done{false};
+    std::thread progressThread([&]() {
+        while (!done.load()) {
+            std::error_code fEc;
+            if (fs::exists(destPath, fEc)) {
+                uint64_t sz = fs::file_size(destPath, fEc);
+                if (!fEc && onProgress) onProgress(sz, expectedBytes);
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+    });
+
+    std::string cmd = "curl -fsSL --connect-timeout 8 --max-time 240 -o " +
+                      shellSingleQuote(destPath) + " " + shellSingleQuote(url) + " >/dev/null 2>&1";
+    int rc = std::system(cmd.c_str());
+    done.store(true);
+    if (progressThread.joinable()) progressThread.join();
+
+    if (rc != 0 || !fs::exists(destPath, ec) || fs::file_size(destPath, ec) == 0) {
+        if (outError) *outError = "curl download failed (code " + std::to_string(rc) + ")";
+        return false;
+    }
+    uint64_t finalSz = fs::file_size(destPath, ec);
+    if (onProgress) onProgress(finalSz, expectedBytes > 0 ? expectedBytes : finalSz);
+    return true;
+#endif
+}
+
 UpdateChecker::~UpdateChecker() {
     joinWorker();
+    joinInstallWorker();
 }
 
 void UpdateChecker::joinWorker() {
     if (worker_.joinable()) {
         worker_.join();
+    }
+}
+
+void UpdateChecker::joinInstallWorker() {
+    if (installWorker_.joinable()) {
+        installWorker_.join();
     }
 }
 
@@ -633,6 +1145,116 @@ void UpdateChecker::startCheckAsync(const std::string& overrideUrl,
 UpdateCheckResult UpdateChecker::snapshot() const {
     std::lock_guard<std::mutex> lk(mtx_);
     return result_;
+}
+
+void UpdateChecker::startDownloadAndInstallAsync(const UpdateCheckResult& releaseInfo,
+                                                 const std::string& currentExePath,
+                                                 bool downloadOnlyForTest) {
+    if (installInFlight_.load()) return;
+    joinInstallWorker();
+
+    bool preferPortableWin = false;
+#ifdef _WIN32
+    if (!currentExePath.empty()) {
+        std::error_code ec;
+        fs::path exeDir = fs::path(currentExePath).parent_path();
+        if (!fs::exists(exeDir / "unins000.exe", ec)) {
+            preferPortableWin = true;
+        }
+    }
+#endif
+
+    ReleaseAsset asset = selectPlatformUpdateAsset(
+        releaseInfo.assets, releaseInfo.latestVersion, preferPortableWin);
+
+    if (asset.downloadUrl.empty()) {
+        std::lock_guard<std::mutex> lk(installMtx_);
+        installStatus_ = UpdateInstallStatus{};
+        installStatus_.phase = UpdateInstallPhase::Failed;
+        installStatus_.errorMessage = "No matching installer package found for this OS";
+        return;
+    }
+
+    {
+        std::lock_guard<std::mutex> lk(installMtx_);
+        installStatus_ = UpdateInstallStatus{};
+        installStatus_.phase = UpdateInstallPhase::Downloading;
+        installStatus_.assetName = asset.name;
+        installStatus_.totalBytes = asset.sizeBytes;
+    }
+
+    installInFlight_.store(true);
+    installWorker_ = std::thread([this, asset, currentExePath, downloadOnlyForTest]() {
+        std::error_code ec;
+        auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        fs::path stageDir = fs::temp_directory_path(ec) / ("snake_update_" + std::to_string(stamp));
+        fs::create_directories(stageDir, ec);
+        fs::path pkgPath = stageDir / asset.name;
+
+        std::string err;
+        bool ok = downloadUrlToFile(
+            asset.downloadUrl,
+            pkgPath.string(),
+            asset.sizeBytes,
+            [this](uint64_t dl, uint64_t tot) {
+                std::lock_guard<std::mutex> lk(installMtx_);
+                installStatus_.downloadedBytes = dl;
+                if (tot > 0) {
+                    installStatus_.totalBytes = tot;
+                    installStatus_.progress = std::clamp(
+                        static_cast<float>(dl) / static_cast<float>(tot), 0.0f, 1.0f);
+                }
+            },
+            &err);
+
+        if (!ok) {
+            std::lock_guard<std::mutex> lk(installMtx_);
+            installStatus_.phase = UpdateInstallPhase::Failed;
+            installStatus_.errorMessage = err.empty() ? "Download failed" : err;
+            installInFlight_.store(false);
+            return;
+        }
+
+        {
+            std::lock_guard<std::mutex> lk(installMtx_);
+            installStatus_.phase = UpdateInstallPhase::Installing;
+            installStatus_.progress = 1.0f;
+            installStatus_.downloadedPath = pkgPath.string();
+        }
+
+        if (downloadOnlyForTest) {
+            std::lock_guard<std::mutex> lk(installMtx_);
+            installStatus_.phase = UpdateInstallPhase::ReadyToRestart;
+            installInFlight_.store(false);
+            return;
+        }
+
+        std::string installErr;
+        if (!launchPlatformInstallerAndRelaunch(pkgPath.string(), asset.name, currentExePath, &installErr)) {
+            std::lock_guard<std::mutex> lk(installMtx_);
+            installStatus_.phase = UpdateInstallPhase::Failed;
+            installStatus_.errorMessage = installErr.empty() ? "Install launch failed" : installErr;
+            installInFlight_.store(false);
+            return;
+        }
+
+        {
+            std::lock_guard<std::mutex> lk(installMtx_);
+            installStatus_.phase = UpdateInstallPhase::ReadyToRestart;
+        }
+        installInFlight_.store(false);
+    });
+}
+
+UpdateInstallStatus UpdateChecker::installSnapshot() const {
+    std::lock_guard<std::mutex> lk(installMtx_);
+    return installStatus_;
+}
+
+void UpdateChecker::resetInstallStatus() {
+    if (installInFlight_.load()) return;
+    std::lock_guard<std::mutex> lk(installMtx_);
+    installStatus_ = UpdateInstallStatus{};
 }
 
 } // namespace snake

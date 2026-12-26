@@ -152,6 +152,7 @@ bool GameSettings::wouldKeyConflict(int targetIdx, int keyCode) const {
 
 bool GameSettings::saveToFile(const std::string& path) const {
     nlohmann::json j;
+    j["schemaVersion"] = 3;
     j["language"] = language.empty() ? "vi" : language;
     // Never persist an invalid ingameName
     if (!ingameName.empty() && validateIngameName(ingameName).valid) {

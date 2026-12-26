@@ -1,11 +1,33 @@
 {
   "versions": [
     {
+      "version": "2.1.0",
+      "date": "2026-12-26",
+      "titles": {
+        "vi": "v2.1.0 — Cập nhật tự động trong ứng dụng, Di chuyển dữ liệu & Chống lệch phiên bản 2P",
+        "en": "v2.1.0 — In-App Auto-Updater, Data Migration & 2P Version Guard"
+      },
+      "notes": {
+        "vi": [
+          "Cập nhật tự động trực tiếp trong ứng dụng (tải bộ cài đặt, thay thế phiên bản cũ và khởi động lại an toàn).",
+          "Tự động di chuyển dữ liệu người dùng cũ (cài đặt, điểm số 1P, lịch sử online, ván chơi dở) mà không bị mất dữ liệu.",
+          "Làm sạch văn bản Markdown trong hộp thoại thông báo cập nhật.",
+          "Chặn ghép phòng 2P khác phiên bản kèm thông báo yêu cầu cập nhật đồng bộ."
+        ],
+        "en": [
+          "Direct in-app auto-updater (downloads release installer, replaces the old app, and relaunches safely).",
+          "Automatic user-data migration (settings, 1P scores, online history, saved 1P session) preserving all progress.",
+          "Stripped raw Markdown markers from the Update Available modal preview.",
+          "2-Player LAN P2P version mismatch guard blocking cross-version joins with update guidance."
+        ]
+      }
+    },
+    {
       "version": "2.0.0",
       "date": "2026-12-26",
       "titles": {
-        "vi": "v2.0.0 — Tạm ngừng (Pause), Delay đếm ngược, Khôi phục trận đấu & Chống trùng phím/mã phòng",
-        "en": "v2.0.0 — Pause, Countdown Delay, Crash Restore/Reconnect & Duplicate Key/Room Guard"
+        "vi": "v2.0.0 — Pause, Delay đếm ngược, Khôi phục & Chống trùng",
+        "en": "v2.0.0 — Pause, Countdown Delay, Restore & Guardrails"
       },
       "notes": {
         "vi": [

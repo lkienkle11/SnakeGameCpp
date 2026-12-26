@@ -41,6 +41,10 @@
   "update.now": "Cập nhật ngay",
   "update.later": "Để sau",
   "update.opened": "Đã mở trang phát hành bản {0}",
+  "update.downloading": "Đang tải bản cập nhật {0}...",
+  "update.installing": "Đang cài đặt, gỡ bản cũ và khởi động lại...",
+  "update.retry": "Thử lại",
+  "update.failed": "Cập nhật thất bại: {0}",
 
   "settings.title": "Cài đặt hệ thống",
   "settings.autosave": "Tự động lưu realtime vào setting.json",
@@ -267,5 +271,7 @@
   "err.p2p.dup_name": "Tên ingame của đối phương trùng với bạn, vui lòng đổi tên trong cài đặt",
   "err.p2p.ping": "Kết nối mạng chập chờn (ping > 600ms), không vào được phòng",
   "err.p2p.host_left": "Chủ phòng đã thoát",
-  "err.p2p.generic": "Không thể gia nhập phòng"
+  "err.p2p.generic": "Không thể gia nhập phòng",
+  "err.p2p.version_mismatch": "Khác phiên bản app (bạn: {0}, đối phương: {1}). Vui lòng cập nhật lên bản mới nhất để chơi cùng nhau!",
+  "err.p2p.host_peer_mismatch": "Đối phương dùng phiên bản {0} khác với bạn ({1}), cần cập nhật để tham gia!"
 }

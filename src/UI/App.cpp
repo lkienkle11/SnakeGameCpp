@@ -1,4 +1,5 @@
 #include "UI/App.hpp"
+#include "Core/DataMigrator.hpp"
 #include "Core/I18n.hpp"
 #include "Core/Utf8Utils.hpp"
 #include "UI/LogoRenderer.hpp"
@@ -160,6 +161,7 @@ void App::handleResize(unsigned int w, unsigned int h) {
 
 int App::run() {
     I18n::instance().init(opts_.assetsDir);
+    DataMigrator::migrateAll(opts_.dataDir);
     settings_ = GameSettings::defaults();
     settings_.loadFromFile(opts_.dataDir + "/setting.json");
     if (!I18n::instance().setLanguage(settings_.language)) {
@@ -643,6 +645,12 @@ void App::update(float dt) {
         }
     } else if (screen_ == Screen::MultiLobby) {
         auto snap = p2p_.snapshot();
+        if (!snap.peerVersionMismatchNotice.empty()) {
+            std::string peerVer = snap.peerVersionMismatchNotice;
+            p2p_.consumeVersionMismatchNotice();
+            toastText_ = trFmt("err.p2p.host_peer_mismatch", {peerVer, std::string("v") + kAppVersion});
+            toastTimer_ = 3.5f;
+        }
         if (snap.matchStarted) {
             p2p_.consumeMatchStartedFlag();
             startMultiplayerMatch(snap.lobbyConfig);
@@ -679,6 +687,11 @@ void App::update(float dt) {
     }
 
     // Surface background update check results cleanly as soon as the user is in menus
+    auto inst = updateChecker_.installSnapshot();
+    if (inst.phase == UpdateInstallPhase::ReadyToRestart) {
+        shouldQuit_ = true;
+    }
+
     auto upd = updateChecker_.snapshot();
     if (!startupUpdatePrompted_ && upd.checked && !upd.checking && upd.updateAvailable &&
         !startup2PReconnecting_ && !showRestore1PModal_ && !showDupKeysDialog_ &&

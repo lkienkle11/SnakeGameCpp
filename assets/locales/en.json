@@ -41,6 +41,10 @@
   "update.now": "Update Now",
   "update.later": "Later",
   "update.opened": "Opened release page for {0}",
+  "update.downloading": "Downloading update {0}...",
+  "update.installing": "Installing update, replacing old app, and restarting...",
+  "update.retry": "Retry",
+  "update.failed": "Update failed: {0}",
 
   "settings.title": "System Settings",
   "settings.autosave": "Auto-saved realtime to setting.json",
@@ -267,5 +271,7 @@
   "err.p2p.dup_name": "Opponent has the same ingame name; please change yours in Settings",
   "err.p2p.ping": "Unstable network connection (ping > 600ms), cannot join",
   "err.p2p.host_left": "Host closed the room",
-  "err.p2p.generic": "Unable to join room"
+  "err.p2p.generic": "Unable to join room",
+  "err.p2p.version_mismatch": "App version mismatch (yours: {0}, peer: {1}). Please update to the latest version to play together!",
+  "err.p2p.host_peer_mismatch": "Peer is on version {0} (yours: {1}); both players must be on the same latest version!"
 }

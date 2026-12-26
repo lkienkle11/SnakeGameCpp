@@ -46,10 +46,12 @@ struct DiscoveredRoom {
     std::string hostName;
     std::string hostPlatform;
     std::string hostIp;
+    std::string appVersion;
     unsigned short hostGamePort = 0;
     int pingMs = 0;
     bool isFull = false;
     bool dupName = false;
+    bool versionMismatch = false;
     MatchConfig config{};
 };
 
@@ -88,6 +90,11 @@ struct P2PSnapshot {
     bool returnToLobbyRequested = false;
     bool peerLeft = false;
     RemoteGameState remoteState{};
+
+    // v2.1.0: version mismatch guard
+    bool versionMismatchError = false;
+    std::string mismatchOpponentVersion;
+    std::string peerVersionMismatchNotice;
 
     // v2.0.0: room collision disambiguation
     std::vector<DiscoveredRoom> discoveredRooms;
@@ -182,8 +189,10 @@ public:
     void consumePeerLeftFlag();
     void consumeReconnectedFlag();
 
-    // Optional latency simulation for deterministic testing (>600ms lag test)
+    // Optional latency simulation & app version override for deterministic testing
     void setSimulatedExtraLatencyMs(int ms);
+    void setAppVersionOverrideForTest(const std::string& ver);
+    void consumeVersionMismatchNotice();
 
     // Thread-safe snapshot for UI thread
     P2PSnapshot snapshot() const;
